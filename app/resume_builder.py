@@ -1,0 +1,496 @@
+"""Tailored 1-page ATS Resume PDF and cover letter/proposal generator."""
+
+from __future__ import annotations
+
+import copy
+import re
+from typing import Any
+
+from jinja2 import Environment, FileSystemLoader
+
+from app.config import settings
+from app.llm_client import llm_client
+from app.profile_facts import CANDIDATE_FACTS
+
+
+def _slug(text: str, max_len: int = 32) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "_", (text or "").strip()).strip("_")
+    return cleaned[:max_len] or "Role"
+
+
+def _select_projects(opp: dict[str, Any], limit: int = 2) -> list[dict[str, Any]]:
+    text = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for proj in CANDIDATE_FACTS["projects"]:
+        score = sum(2 for tag in proj["tags"] if tag in text)
+        if any(w in text for w in proj["stack"].lower().split(", ")):
+            score += 1
+        scored.append((score, proj))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [copy.deepcopy(p) for _, p in scored[:limit]]
+
+
+def _skill_tokens(skill: str) -> list[str]:
+    return [t for t in re.split(r"[\s/().]+", skill.lower()) if len(t) > 1]
+
+
+def _prioritize_skills(
+    opp: dict[str, Any],
+    selected_projects: list[dict[str, Any]] | None = None,
+    internship_bullets: list[str] | None = None,
+) -> dict[str, str]:
+    """Keep only role-relevant or project/internship-backed verified skills, ordered by JD match with zero duplicates."""
+    jd = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
+    proof_parts: list[str] = list(internship_bullets or CANDIDATE_FACTS["internship"]["bullets"])
+    proof_parts.extend(CANDIDATE_FACTS["internship"].get("tools", []))
+    for p in selected_projects or CANDIDATE_FACTS["projects"]:
+        proof_parts.append(p.get("stack", ""))
+        proof_parts.extend(p.get("bullets", []))
+    proof_text = " ".join(proof_parts).lower()
+
+    base = CANDIDATE_FACTS["skills"]
+    tailored: dict[str, str] = {}
+    seen_global: set[str] = set()
+    for cat, csv_str in base.items():
+        items = [s.strip() for s in csv_str.split(",") if s.strip() and s.strip().lower() not in seen_global]
+        matched = [s for s in items if any(re.search(rf"\b{re.escape(tok)}\b", jd) for tok in _skill_tokens(s))]
+        backed = [
+            s for s in items
+            if s not in matched and any(re.search(rf"\b{re.escape(tok)}\b", proof_text) for tok in _skill_tokens(s))
+        ]
+        ordered = matched + backed
+        if not ordered and items:
+            ordered = items[:2]
+        seen_global.update(s.lower() for s in ordered)
+        tailored[cat] = ", ".join(ordered)
+    return tailored
+
+
+def _select_certifications(opp: dict[str, Any]) -> str:
+    """Filter certifications to only those relevant to the target role (omit unrelated Java/Security certs unless matched)."""
+    jd = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
+    tagged = CANDIDATE_FACTS.get("certifications_tagged", [])
+    if not tagged:
+        return CANDIDATE_FACTS["certifications"]
+    chosen: list[str] = []
+    for cert in tagged:
+        tags = cert.get("tags", [])
+        if "java" in tags and not re.search(r"\b(java|spring|jdbc)\b", jd):
+            continue
+        if "security" in tags and not re.search(r"\b(security|cyber|infosec|pentest|soc)\b", jd):
+            continue
+        chosen.append(cert["name"])
+    return ", ".join(chosen) if chosen else CANDIDATE_FACTS["certifications"]
+
+
+def _order_skill_rows(opp: dict[str, Any], skills: dict[str, str]) -> list[tuple[str, str]]:
+    """Order skill categories by target role track (AI/ML vs. Python Backend vs. Full Stack)."""
+    jd = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
+    labels = {
+        "languages": "Programming Languages",
+        "frontend": "Frontend",
+        "backend": "Backend & APIs",
+        "databases": "Databases",
+        "ai_automation": "AI & Automation",
+        "tools": "Tools & Platforms",
+    }
+    if re.search(r"\b(ai|genai|llm|rag|ml|forward deployed|artificial intelligence|machine learning)\b", jd):
+        order = ["ai_automation", "languages", "backend", "databases", "frontend", "tools"]
+    elif re.search(r"\b(python|backend|django|flask|fastapi|analyst)\b", jd) and not re.search(
+        r"\b(full stack|fullstack|react|frontend)\b", jd
+    ):
+        order = ["languages", "backend", "databases", "ai_automation", "tools", "frontend"]
+    else:
+        order = ["languages", "frontend", "backend", "databases", "ai_automation", "tools"]
+    return [(labels[k], skills[k]) for k in order if skills.get(k)]
+
+
+def _default_tailoring(opp: dict[str, Any]) -> dict[str, Any]:
+    title = opp.get("title") or "Software Developer"
+    company = opp.get("company_or_client") or "your team"
+    jd = f"{title} {opp.get('raw_description', '')}".lower()
+    is_freelance = opp.get("post_type") in ("freelance", "social_post")
+
+    if re.search(r"\b(ai|genai|llm|rag|ml|forward deployed|artificial intelligence|machine learning)\b", jd):
+        focus_phrase = "AI-integrated applications, Gemini/LLM APIs, and Python backend services"
+        objective = (
+            f"Computer Science graduate with practical experience in Python, Generative AI, and LLM-based application development. "
+            f"Seeking an entry-level {title} role at {company} to contribute to intelligent software workflows and reliable AI solutions."
+        )
+        internship_bullets = [
+            "Engineered AI-assisted Python and Pytest test generation pipelines using Gemini, Claude, and Antigravity, cutting manual QA test-case, scenario, and validation dataset preparation time by ~90%.",
+            "Executed automated validation scripts on Android applications using Appium, personally diagnosing script failures, inspecting device logs, debugging element locators, and verifying expected outputs across test runs.",
+            "Maintained reproducible QA regression suites and structured validation runs across mobile and web builds using Git and GitHub pull requests with clean, traceable commit history.",
+        ]
+    elif re.search(r"\b(react|frontend)\b", jd) and not re.search(r"\b(full stack|fullstack)\b", jd):
+        focus_phrase = "responsive frontend development using React.js, JavaScript, TypeScript, and Tailwind CSS"
+        objective = (
+            f"Computer Science graduate with hands-on experience in React.js, JavaScript, HTML5, and CSS3 interface development. "
+            f"Seeking an entry-level {title} position at {company} to build reusable UI components and responsive web applications."
+        )
+        internship_bullets = [
+            "Engineered Python and Pytest automated test suites supported by Gemini, Claude, and Antigravity, reducing manual test-case and validation data preparation time by ~90% across web and mobile builds.",
+            "Executed automated test runs via Appium on Android builds, debugging API and UI integration issues, inspecting device logs, resolving selector flakiness, and verifying expected application outputs.",
+            "Maintained reproducible QA regression suites and structured validation runs across mobile and web builds using Git and GitHub pull requests with clean, traceable commit history.",
+        ]
+    elif re.search(r"\b(full stack|fullstack|node)\b", jd):
+        focus_phrase = "full-stack web applications using React.js, Node.js/Express, Python/Flask, and SQL databases"
+        objective = (
+            f"Computer Science graduate with hands-on experience building web applications using React.js, Node.js, Express.js, and SQL. "
+            f"Seeking an entry-level {title} role at {company} to contribute to scalable applications and reliable user-focused solutions."
+        )
+        internship_bullets = [
+            "Engineered Python and Pytest automated test suites supported by Gemini, Claude, and Antigravity, reducing manual test-case and validation data preparation time by ~90% across web and mobile builds.",
+            "Executed automated test runs via Appium on Android builds, debugging API and UI integration issues, inspecting device logs, resolving selector flakiness, and verifying expected application outputs.",
+            "Maintained reproducible QA regression suites and structured validation runs across mobile and web builds using Git and GitHub pull requests with clean, traceable commit history.",
+        ]
+    else:
+        focus_phrase = "Python backend development, REST APIs, relational databases, and automated testing"
+        objective = (
+            f"Computer Science graduate with practical knowledge of Python, Flask, REST APIs, and SQL backend development. "
+            f"Seeking an entry-level {title} position at {company} to build reliable backend services and contribute to production software."
+        )
+        internship_bullets = list(CANDIDATE_FACTS["internship"]["bullets"])
+
+    if is_freelance:
+        cover_letter = (
+            f"Hi {company},\n\n"
+            f"I saw your post for \"{title}\" and would love to help deliver this.\n\n"
+            "I'm Shabber Hussain, a 2026 CS Engineering graduate with hands-on experience building and deploying "
+            "Python (Flask/FastAPI), React/Next.js, Node.js, and AI/LLM-integrated web & mobile applications "
+            "(including KisanDirect, StockSense India, and VoiceWeaver v2).\n\n"
+            f"GitHub: {CANDIDATE_FACTS['github']} | Portfolio: {CANDIDATE_FACTS['portfolio']}\n\n"
+            "Best regards,\nShabber Hussain\n"
+            f"{CANDIDATE_FACTS['email']} | {CANDIDATE_FACTS['phone']}"
+        )
+    else:
+        cover_letter = (
+            f"Dear Hiring Team at {company},\n\n"
+            f"I am writing to apply for the {title} role. As a 2026 B.Tech Computer Science graduate "
+            "(CGPA 7.26/10, no backlogs) and recent AI Automation Intern at ROPODS (Bengaluru), I bring "
+            f"practical experience in {focus_phrase}.\n\n"
+            "I have built and deployed end-to-end applications including KisanDirect (Codegnan Hackathon Winner), "
+            "StockSense India (Gemini AI analytics), and VoiceWeaver v2 (Node.js/Express + Neural TTS/OCR).\n\n"
+            f"Portfolio: {CANDIDATE_FACTS['portfolio']} | GitHub: {CANDIDATE_FACTS['github']}\n\n"
+            "Sincerely,\nShabber Hussain\n"
+            f"{CANDIDATE_FACTS['email']} | {CANDIDATE_FACTS['phone']}"
+        )
+
+    return {
+        "objective": objective,
+        "skills": _prioritize_skills(opp),
+        "internship_bullets": internship_bullets,
+        "project_bullets": {},
+        "cover_letter": cover_letter,
+    }
+
+
+async def render_resume_html(opp: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Generate a genuinely job-tailored resume HTML and cover letter from verified facts."""
+    tailoring = _default_tailoring(opp)
+    selected_projects = _select_projects(opp, limit=3)
+    tailoring["skills"] = _prioritize_skills(opp, selected_projects, tailoring["internship_bullets"])
+
+    if llm_client.is_configured():
+        proj_context = "\n".join(
+            f"- {p['id']} ({p['name']} | Stack: {p['stack']}): {' '.join(p['bullets'])}"
+            for p in selected_projects
+        )
+        prompt = f"""Tailor ALL key sections of Shabber Hussain's 1-page ATS resume specifically for this target job.
+STRICT TRUTHFULNESS & ATS RULES:
+- Use ONLY verified facts: 2026 B.Tech CSE (Parul University, CGPA 7.26, no backlogs); AI Automation Intern at ROPODS (Jan-Apr 2026, AI-assisted Python/Pytest/Appium test generation cutting manual test-prep time by ~90%, plus Android Appium debugging); Codegnan Hackathon Winner Team Lead (KisanDirect); Skills: Python, JavaScript, TypeScript, SQL, HTML5, CSS3, React.js, Next.js, Vite, Tailwind, React Native, Flask, Node.js, Express.js, FastAPI, Django, REST APIs, MySQL, PostgreSQL, SQLite, SQLAlchemy, Supabase, Generative AI/LLMs (Gemini, OpenAI), Pytest, Appium, Selenium, LangChain/RAG, Git, GitHub.
+- INCLUDE THE ROPODS ~90% METRIC: In internship_bullets bullet 1, explicitly mention cutting manual QA test-preparation time by ~90% via AI-assisted test generation.
+- NEVER invent unconfirmed metrics (like user counts) or expose private Live Fix code, and NEVER claim unbacked domain experience in the objective (e.g. do not claim "advertising operations" unless backed by a project).
+- NEVER use first-person pronouns ("I", "me", "my") in objective or bullets.
+- CAREER OBJECTIVE RULE (CRITICAL): Write "objective" as ONE short paragraph of 2 to 3 complete lines (35 to 55 words, ~220 to 325 characters) following: Target Role + Technical Skills (2-4 relevant verified skills) + Practical Ability + Contribution. Be honest about entry-level experience; avoid generic phrases ("challenging position", "reputed company", "grow my career"), never list every language, and never stuff ATS keywords artificially.
+- STRICT BULLET COUNT RULE (CRITICAL):
+  * "internship_bullets" MUST have 3 or 4 bullets (min 3, max 4).
+  * Each project in "project_bullets" MUST have 3 or 4 bullets (min 3, max 4 — never 2).
+- STRICT BULLET LENGTH & 6-7 LINE ENTRY RULE (CRITICAL):
+  * Default EVERY bullet to 2 FULL LINES: 215 to 238 characters (~30-35 words), so 3 bullets = 6 lines total per entry.
+  * If any bullet is 1 full line (108 to 122 chars), include a 4th bullet so every Internship and Project entry totals 6 lines (7 lines max).
+  * NEVER exceed 2 lines per bullet and NEVER write half-filled lines between 123 and 212 characters.
+- NATURAL VARIED WORDING & ZERO REPEATED ACTION KEYWORDS (CRITICAL): Vary sentence structure and endings naturally across every bullet (avoid repetitive endings like "workflows reliably" or "seamlessly"). Across ALL bullets in the entire resume (Internship + Projects), action keywords (built, implemented, integrated, developed, designed, engineered, automated, created, deployed, constructed, orchestrated, streamlined, delivered, validated) may appear AT MOST ONCE anywhere in the bullets.
+- COMPANY & ROLE-SPECIFIC FRAMING: Rewrite the Career Objective, Internship bullets, and ALL 3 Projects' bullets specifically for {opp.get('company_or_client')}'s {opp.get('title')} role and JD terminology (never reuse generic phrasing across different companies).
+- Tailor "skills" by keeping ONLY skills relevant to the target role AND backed by the Internship/selected projects (no unused buzzwords), putting JD-matching skills FIRST in each category.
+- Reframe "internship_bullets" (3-4 bullets) and "project_bullets" (3-4 bullets per project) to mirror the JD's terminology.
+
+Target Job:
+Title: {opp.get('title')}
+Company: {opp.get('company_or_client')}
+Description: {(opp.get('raw_description') or '')[:2200]}
+
+Selected Projects to reframe:
+{proj_context}
+
+Return JSON with exact keys:
+{{
+  "objective": "2-3 complete lines (35-55 words, 220-325 chars): Target Role + 2-4 relevant skills + practical ability + contribution",
+  "skills": {{
+    "languages": "comma-separated languages with JD matches first",
+    "frontend": "comma-separated frontend skills with JD matches first",
+    "backend": "comma-separated backend skills with JD matches first",
+    "databases": "comma-separated DB skills with JD matches first",
+    "ai_automation": "comma-separated AI/testing skills with JD matches first",
+    "tools": "comma-separated tools"
+  }},
+  "internship_bullets": ["bullet 1", "bullet 2", "bullet 3"],
+  "project_bullets": {{
+    "{selected_projects[0]['id']}": ["bullet 1", "bullet 2", "bullet 3"],
+    "{selected_projects[1]['id'] if len(selected_projects) > 1 else 'p2'}": ["bullet 1", "bullet 2", "bullet 3"],
+    "{selected_projects[2]['id'] if len(selected_projects) > 2 else 'p3'}": ["bullet 1", "bullet 2", "bullet 3"]
+  }},
+  "cover_letter": "concise tailored cover letter or freelance proposal (mention ROPODS internship for full-time jobs)"
+}}"""
+        llm_res = await llm_client.complete_json(prompt, tier="pro")
+        if llm_res and llm_res.get("objective") and llm_res.get("cover_letter"):
+            obj_text = str(llm_res["objective"]).strip()
+            if 205 <= len(obj_text) <= 345:
+                tailoring["objective"] = obj_text
+            cl_text = str(llm_res["cover_letter"])
+            if opp.get("post_type") in ("freelance", "social_post") or "ROPODS" in cl_text or "AI-assisted test automation" in cl_text:
+                tailoring["cover_letter"] = cl_text
+            if isinstance(llm_res.get("skills"), dict):
+                # Enforce strict whitelist: only allow verified skills from CANDIDATE_FACTS
+                allowed = {
+                    s.strip().lower(): s.strip()
+                    for v in CANDIDATE_FACTS["skills"].values()
+                    for s in v.split(",")
+                    if s.strip()
+                }
+                # Filter to only JD-relevant or project/internship-backed skills (zero unused buzzwords)
+                backed_map = _prioritize_skills(opp, selected_projects, tailoring["internship_bullets"])
+                for k, backed_csv in backed_map.items():
+                    backed_set = {x.strip().lower() for x in backed_csv.split(",") if x.strip()}
+                    if llm_res["skills"].get(k):
+                        proposed = [x.strip() for x in str(llm_res["skills"][k]).split(",") if x.strip()]
+                        filtered = [x for x in proposed if x.lower() in allowed and x.lower() in backed_set]
+                        for b in [s.strip() for s in backed_csv.split(",") if s.strip()]:
+                            if b.lower() not in {f.lower() for f in filtered}:
+                                filtered.append(b)
+                        tailoring["skills"][k] = ", ".join(filtered)
+                    else:
+                        tailoring["skills"][k] = backed_csv
+                # Ensure zero cross-category duplicates after LLM reordering
+                seen_skills: set[str] = set()
+                for k in CANDIDATE_FACTS["skills"]:
+                    deduped = []
+                    for item in [x.strip() for x in tailoring["skills"].get(k, "").split(",") if x.strip()]:
+                        if item.lower() not in seen_skills:
+                            seen_skills.add(item.lower())
+                            deduped.append(item)
+                    tailoring["skills"][k] = ", ".join(deduped)
+            if isinstance(llm_res.get("internship_bullets"), list) and llm_res["internship_bullets"]:
+                clean_int = []
+                for idx, b in enumerate(llm_res["internship_bullets"][:4]):
+                    bs = str(b).strip()
+                    if (123 <= len(bs) <= 212 or len(bs) > 245) and idx < len(tailoring["internship_bullets"]):
+                        clean_int.append(tailoring["internship_bullets"][idx])
+                    else:
+                        clean_int.append(bs)
+                if len(clean_int) >= 3:
+                    tailoring["internship_bullets"] = clean_int
+            if isinstance(llm_res.get("project_bullets"), dict):
+                for proj in selected_projects:
+                    custom_bullets = llm_res["project_bullets"].get(proj["id"])
+                    if isinstance(custom_bullets, list) and custom_bullets:
+                        clean_pb = []
+                        for idx, b in enumerate(custom_bullets[:4]):
+                            bs = str(b).strip()
+                            if (123 <= len(bs) <= 212 or len(bs) > 245) and idx < len(proj["bullets"]):
+                                clean_pb.append(proj["bullets"][idx])
+                            else:
+                                clean_pb.append(bs)
+                        while len(clean_pb) < 3 and len(proj["bullets"]) > len(clean_pb):
+                            clean_pb.append(proj["bullets"][len(clean_pb)])
+                        proj["bullets"] = clean_pb[:4]
+
+    # Deduplicate opening action verbs AND repeated action keywords across ALL bullets
+    alt_verbs = [
+        "Architected", "Engineered", "Developed", "Automated", "Orchestrated",
+        "Constructed", "Streamlined", "Delivered", "Validated", "Configured",
+        "Designed", "Refactored", "Accelerated", "Established", "Spearheaded",
+        "Assembled", "Formulated", "Produced", "Crafted", "Enforced",
+        "Coordinated", "Structured", "Executed", "Maintained", "Connected",
+        "Paired", "Published", "Embedded", "Implemented", "Integrated",
+    ]
+    action_synonyms = {
+        "built": ["crafted", "assembled", "constructed", "produced"],
+        "implemented": ["established", "enforced", "configured", "structured"],
+        "integrated": ["connected", "paired", "linked", "embedded"],
+        "developed": ["engineered", "created", "formulated", "designed"],
+        "designed": ["shaped", "architected", "structured", "crafted"],
+        "created": ["produced", "authored", "formulated", "assembled"],
+        "deployed": ["published", "hosted", "shipped", "launched"],
+        "automated": ["streamlined", "scripted", "scheduled", "accelerated"],
+        "validated": ["verified", "audited", "tested", "checked"],
+        "streamlined": ["accelerated", "optimized", "simplified", "expedited"],
+    }
+    used_verbs: set[str] = set()
+    used_kw: set[str] = set()
+    all_lists = [tailoring["internship_bullets"]] + [p["bullets"] for p in selected_projects]
+    for blist in all_lists:
+        for i, b in enumerate(blist):
+            parts = b.split(None, 1)
+            if len(parts) == 2:
+                v = parts[0].strip(",.:;")
+                if v.lower() in used_verbs or v.lower() in used_kw:
+                    replacement = next(
+                        (av for av in alt_verbs if av.lower() not in used_verbs and av.lower() not in used_kw),
+                        v,
+                    )
+                    v = replacement
+                used_verbs.add(v.lower())
+                used_kw.add(v.lower())
+                rest = parts[1]
+                for kw, syns in action_synonyms.items():
+                    if re.search(rf"\b{kw}\b", rest, flags=re.IGNORECASE):
+                        if kw in used_kw:
+                            syn = next((s for s in syns if s not in used_kw), syns[0])
+                            used_kw.add(syn)
+                            rest = re.sub(rf"\b{kw}\b", syn, rest, flags=re.IGNORECASE)
+                        else:
+                            used_kw.add(kw)
+                blist[i] = f"{v} {rest}"
+
+    # Enforce min 3, max 4 bullets per project
+    for proj in selected_projects:
+        proj["bullets"] = proj["bullets"][:4]
+
+    internship_ctx = dict(CANDIDATE_FACTS["internship"])
+    internship_ctx["bullets"] = tailoring["internship_bullets"]
+
+    env = Environment(loader=FileSystemLoader(str(settings.templates_dir)))
+    template = env.get_template("resume_ats.html")
+    html = template.render(
+        name=CANDIDATE_FACTS["name"],
+        email=CANDIDATE_FACTS["email"],
+        phone=CANDIDATE_FACTS["phone"],
+        location=CANDIDATE_FACTS["location"],
+        github=CANDIDATE_FACTS["github"],
+        github_short=CANDIDATE_FACTS["github_short"],
+        linkedin=CANDIDATE_FACTS["linkedin"],
+        linkedin_short=CANDIDATE_FACTS["linkedin_short"],
+        portfolio=CANDIDATE_FACTS["portfolio"],
+        credly=CANDIDATE_FACTS["credly"],
+        objective=tailoring["objective"],
+        education=CANDIDATE_FACTS["education"],
+        skills=tailoring["skills"],
+        skill_rows=_order_skill_rows(opp, tailoring["skills"]),
+        internship=internship_ctx,
+        projects=selected_projects,
+        certifications=_select_certifications(opp),
+        achievements=CANDIDATE_FACTS["achievements"],
+    )
+    return html, tailoring
+
+
+async def generate_tailored_pdf(opp: dict[str, Any]) -> dict[str, str]:
+    """Render tailored ATS resume to PDF using Playwright Chromium."""
+    from playwright.async_api import async_playwright
+
+    html, tailoring = await render_resume_html(opp)
+    company_slug = _slug(opp.get("company_or_client") or "Company", 24)
+    role_slug = _slug(opp.get("title") or "Role", 36)
+    pdf_filename = f"{company_slug}_{role_slug}_{opp['id']}.pdf"
+    pdf_path = settings.resumes_dir / pdf_filename
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        # 710px matches exact A4 printable width (210mm - 22mm margins = 188mm = 710.55px)
+        page = await browser.new_page(viewport={"width": 710, "height": 1060})
+        await page.set_content(html, wait_until="load")
+        await page.emulate_media(media="print")
+        # Measure rendered line boxes via Range.getClientRects() and enforce full-line fill + 6-7 lines/entry
+        fallback_groups = [list(CANDIDATE_FACTS["internship"]["bullets"])]
+        for p_item in _select_projects(opp, limit=3):
+            fallback_groups.append(list(p_item["bullets"]))
+        await page.evaluate("""(groups) => {
+            const measure = (el) => {
+                const r = document.createRange();
+                r.selectNodeContents(el);
+                const rects = r.getClientRects();
+                const cw = el.getBoundingClientRect().width || 694;
+                const lw = rects[rects.length - 1].width;
+                return { lines: rects.length, ratio: lw / cw };
+            };
+            const uls = Array.from(document.querySelectorAll('ul'));
+            uls.forEach((ul, uIdx) => {
+                const fb = groups[uIdx] || [];
+                let items = Array.from(ul.querySelectorAll('li'));
+                // Never exceed 7 lines per entry: if 4 x 2-line = 8 lines, drop 4th bullet
+                let totalLines = items.reduce((acc, el) => acc + measure(el).lines, 0);
+                if (items.length > 3 && totalLines > 7) {
+                    items[items.length - 1].remove();
+                    items = Array.from(ul.querySelectorAll('li'));
+                }
+                items.forEach((el, j) => {
+                    let m = measure(el);
+                    if ((m.lines > 2 || m.ratio < 0.75) && j < fb.length) {
+                        el.textContent = fb[j];
+                        m = measure(el);
+                    }
+                    if (m.lines === 2 && m.ratio < 0.78) {
+                        let html = el.innerHTML;
+                        for (let i = 0; i < 6; i++) {
+                            const sp = html.lastIndexOf(' ');
+                            if (sp === -1) break;
+                            const candidate = html.slice(0, sp) + '\\u00A0' + html.slice(sp + 1);
+                            el.innerHTML = candidate;
+                            const m2 = measure(el);
+                            if (m2.lines > 2) { el.innerHTML = html; break; }
+                            html = candidate;
+                            if (m2.ratio >= 0.78) break;
+                        }
+                    }
+                });
+                totalLines = items.reduce((acc, el) => acc + measure(el).lines, 0);
+                if (totalLines < 6) {
+                    items.forEach((el, j) => {
+                        if (measure(el).lines === 1 && j < fb.length) {
+                            el.textContent = fb[j];
+                        }
+                    });
+                }
+            });
+            const obj = document.querySelector('.objective');
+            if (obj) {
+                const r = document.createRange();
+                r.selectNodeContents(obj);
+                const rects = r.getClientRects();
+                const cw = obj.getBoundingClientRect().width || 710;
+                if (rects.length >= 2 && rects[rects.length - 1].width < cw * 0.68) {
+                    let html = obj.innerHTML;
+                    for (let i = 0; i < 6; i++) {
+                        const sp = html.lastIndexOf(' ');
+                        if (sp === -1) break;
+                        const candidate = html.slice(0, sp) + '\\u00A0' + html.slice(sp + 1);
+                        obj.innerHTML = candidate;
+                        const r2 = document.createRange();
+                        r2.selectNodeContents(obj);
+                        const rects2 = r2.getClientRects();
+                        if (rects2.length > rects.length) { obj.innerHTML = html; break; }
+                        html = candidate;
+                        if (rects2[rects2.length - 1].width >= cw * 0.72) break;
+                    }
+                }
+            }
+        }""", fallback_groups)
+        # Auto-fit guard: keep strictly on 1 A4 page with 1-2 lines bottom margin
+        scroll_h = await page.evaluate("document.documentElement.scrollHeight")
+        if scroll_h > 990:
+            await page.add_style_tag(content="body{font-size:9.3pt;line-height:1.21;} section{margin-bottom:4px;} .item{margin-bottom:3px;} li{font-size:9.1pt;}")
+        await page.pdf(
+            path=str(pdf_path),
+            format="A4",
+            print_background=True,
+            margin={"top": "8mm", "bottom": "8mm", "left": "11mm", "right": "11mm"},
+        )
+        await browser.close()
+
+    return {
+        "pdf_path": str(pdf_path),
+        "pdf_filename": pdf_filename,
+        "cover_letter": tailoring["cover_letter"],
+        "tailored_summary": tailoring["objective"],
+    }

@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+.thin-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.thin-scroll::-webkit-scrollbar {
+  display: none;
+}

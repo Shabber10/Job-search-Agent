@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>{{ name }} — Resume</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 8.5mm 12mm;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 9.8pt;
+      line-height: 1.26;
+      color: #000000;
+      background: #ffffff;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-size: 20pt;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      color: #000000;
+      margin-bottom: 3px;
+    }
+    .contact {
+      font-size: 9pt;
+      color: #000000;
+      line-height: 1.35;
+    }
+    .contact a {
+      color: #000000;
+      text-decoration: underline;
+    }
+    section {
+      margin-bottom: 7px;
+    }
+    h2 {
+      font-size: 11pt;
+      font-weight: 700;
+      color: #000000;
+      border-bottom: 1px solid #000000;
+      padding-bottom: 1.5px;
+      margin-bottom: 4px;
+    }
+    .objective {
+      font-size: 9.6pt;
+      text-align: justify;
+    }
+    .row-between {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    .edu-item {
+      margin-bottom: 2.5px;
+    }
+    .edu-school {
+      font-weight: 700;
+      font-size: 9.8pt;
+    }
+    .edu-degree {
+      font-size: 9.4pt;
+    }
+    .skills-list p {
+      font-size: 9.5pt;
+      margin-bottom: 1.5px;
+    }
+    .item {
+      margin-bottom: 4.5px;
+    }
+    .item-title {
+      font-weight: 700;
+      font-size: 9.8pt;
+    }
+    .item-date {
+      font-size: 9.3pt;
+      color: #000000;
+    }
+    ul {
+      padding-left: 16px;
+      margin-top: 2px;
+    }
+    li {
+      margin-bottom: 1.5px;
+      font-size: 9.5pt;
+      text-align: justify;
+    }
+    .proj-links {
+      font-size: 9pt;
+      margin-top: 1px;
+    }
+    .proj-links a {
+      color: #000000;
+      text-decoration: underline;
+    }
+    .cert-line {
+      font-size: 9.4pt;
+      margin-bottom: 1.5px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>{{ name }}</h1>
+    <div class="contact">
+      <a href="mailto:{{ email }}">{{ email }}</a> &nbsp;|&nbsp;
+      <a href="{{ linkedin }}">{{ linkedin_short }}</a> &nbsp;|&nbsp;
+      <a href="{{ github }}">{{ github_short }}</a><br />
+      {{ phone }} &nbsp;|&nbsp; {{ location }}
+    </div>
+  </header>
+
+  <section>
+    <h2>Career Objective</h2>
+    <p class="objective">{{ objective }}</p>
+  </section>
+
+  <section>
+    <h2>Education</h2>
+    {% for edu in education %}
+    <div class="edu-item">
+      <div class="row-between">
+        <span class="edu-school">{{ edu.institution }}</span>
+        <span class="item-date">{{ edu.year }}</span>
+      </div>
+      <div class="edu-degree">{{ edu.degree }}</div>
+    </div>
+    {% endfor %}
+  </section>
+
+  <section>
+    <h2>INTERNSHIP</h2>
+    <div class="item">
+      <div class="row-between">
+        <span class="item-title">{{ internship.company }} – {{ internship.role }} | {{ internship.location }}</span>
+        <span class="item-date">{{ internship.duration }}</span>
+      </div>
+      <ul>
+        {% for b in internship.bullets %}
+        <li>{{ b }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <h2>PROJECTS</h2>
+    {% for proj in projects %}
+    <div class="item">
+      <div class="row-between">
+        <span class="item-title">{{ proj.name }}</span>
+        <span class="item-date">{{ proj.date }}</span>
+      </div>
+      <ul>
+        {% for b in proj.bullets %}
+        <li>{{ b }}</li>
+        {% endfor %}
+      </ul>
+      {% if proj.url or proj.demo %}
+      <div class="proj-links">
+        {% if proj.url %}<strong>GitHub:</strong> <a href="{{ proj.url }}">{{ proj.url }}</a>{% endif %}
+        {% if proj.url and proj.demo %} &nbsp;|&nbsp; {% endif %}
+        {% if proj.demo %}<strong>Live Demo:</strong> <a href="{{ proj.demo }}">{{ proj.demo }}</a>{% endif %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
+
+  <section>
+    <h2>Technical Skills</h2>
+    <div class="skills-list">
+      {% for label, items in skill_rows %}
+      <p><strong>{{ label }}:</strong> {{ items }}</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section>
+    <h2>Certifications &amp; Achievements</h2>
+    <p class="cert-line"><strong>Certifications:</strong> {{ certifications }}</p>
+    <p class="cert-line"><strong>Verified Badges:</strong> {{ credly }} &nbsp;|&nbsp; <strong>Portfolio:</strong> {{ portfolio }}</p>
+    <p class="cert-line"><strong>Achievements:</strong> {{ achievements }}</p>
+  </section>
+</body>
+</html>

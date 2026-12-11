@@ -1,0 +1,178 @@
+import React from "react";
+import {
+  BookmarkCheck,
+  Briefcase,
+  CheckCircle2,
+  Filter,
+  LogIn,
+  Mail,
+  MessageSquare,
+  Sparkles,
+  Wrench,
+} from "lucide-react";
+
+const BROWSER_SOURCES = [
+  { id: "linkedin_jobs", label: "LinkedIn Jobs" },
+  { id: "linkedin_posts", label: "LinkedIn Posts" },
+  { id: "naukri", label: "Naukri" },
+  { id: "internshala", label: "Internshala" },
+  { id: "upwork", label: "Upwork" },
+];
+
+export function Sidebar({
+  stats,
+  health,
+  activeTab,
+  onSelectTab,
+  indiaOnly,
+  onToggleIndiaOnly,
+  minScore,
+  onChangeMinScore,
+  selectedBrowserSources,
+  onToggleBrowserSource,
+  onOpenLogin,
+  onSendEmail,
+}) {
+  const navItems = [
+    { id: "all", label: "All Matches", count: stats.total, icon: Briefcase },
+    { id: "top", label: "Top Matches (70+)", count: stats.top, icon: Sparkles },
+    { id: "prepared", label: "Prepared PDFs", count: stats.prepared, icon: BookmarkCheck },
+    { id: "applied", label: "Applied", count: stats.applied, icon: CheckCircle2 },
+    { id: "social_post", label: "Hiring Posts", count: stats.posts, icon: MessageSquare },
+    { id: "freelance", label: "Freelance Gigs", count: stats.freelance, icon: Wrench },
+  ];
+
+  return (
+    <aside className="flex w-full shrink-0 flex-col justify-between bg-slate-900 text-slate-100 lg:h-screen lg:w-56">
+      <div className="space-y-6 p-4">
+        {/* Candidate Brand Header */}
+        <div className="rounded-xl border border-slate-800 bg-slate-800/70 p-3.5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">
+              SH
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-bold text-white">Shabber Hussain</div>
+              <div className="text-[11px] text-slate-400">2026 CSE &bull; 7.26 CGPA</div>
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+            <span className="rounded bg-slate-900/90 px-2 py-0.5 text-slate-300">₹6+ LPA</span>
+            <span className="rounded bg-slate-900/90 px-2 py-0.5 text-slate-300">₹200–500+/hr</span>
+            <span className="rounded bg-slate-900/90 px-2 py-0.5 text-blue-300">
+              {health?.llm_configured ? health.llm_provider : "rule-based"}
+            </span>
+          </div>
+        </div>
+
+        {/* Navigation Views */}
+        <nav aria-label="Job views" className="space-y-1">
+          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Workspace
+          </div>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => onSelectTab(item.id)}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+                  active
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Icon className="h-4 w-4" />
+                  {item.label}
+                </span>
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[11px] tabular-nums ${
+                    active ? "bg-blue-700 text-white" : "bg-slate-800 text-slate-400"
+                  }`}
+                >
+                  {item.count}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Filters */}
+        <div className="space-y-3 border-t border-slate-800 pt-4 text-xs">
+          <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <Filter className="h-3.5 w-3.5" />
+            Filters &amp; Sources
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 px-1 text-slate-300">
+            <input
+              type="checkbox"
+              checked={indiaOnly}
+              onChange={(e) => onToggleIndiaOnly(e.target.checked)}
+              className="accent-blue-500"
+            />
+            India &amp; Global Remote only
+          </label>
+
+          <label className="block space-y-1 px-1 text-slate-300">
+            <div className="flex justify-between tabular-nums">
+              <span>Min Match Score</span>
+              <span className="font-semibold text-blue-400">{minScore}%</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="85"
+              step="5"
+              value={minScore}
+              onChange={(e) => onChangeMinScore(Number(e.target.value))}
+              className="w-full accent-blue-500"
+            />
+          </label>
+
+          <div className="space-y-1.5 px-1">
+            <div className="text-[11px] text-slate-400">Browser Scan Platforms:</div>
+            <div className="flex flex-wrap gap-1.5">
+              {BROWSER_SOURCES.map((src) => {
+                const selected = selectedBrowserSources.includes(src.id);
+                return (
+                  <button
+                    key={src.id}
+                    onClick={() => onToggleBrowserSource(src.id)}
+                    className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                      selected
+                        ? "border-blue-500 bg-blue-600/20 text-blue-300"
+                        : "border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {src.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Utility Actions */}
+      <div className="space-y-2 border-t border-slate-800 p-4">
+        <button
+          onClick={onOpenLogin}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700"
+        >
+          <LogIn className="h-3.5 w-3.5 text-blue-400" />
+          Open Browser for Login
+        </button>
+        <button
+          onClick={onSendEmail}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700"
+        >
+          <Mail className="h-3.5 w-3.5 text-emerald-400" />
+          Send Email Digest
+        </button>
+      </div>
+    </aside>
+  );
+}
