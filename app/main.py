@@ -227,15 +227,45 @@ async def prepare_application(opp_id: int) -> dict[str, Any]:
 
 
 @app.get("/api/resumes/{filename}")
-def serve_resume_pdf(filename: str) -> FileResponse:
+async def serve_resume_pdf(filename: str) -> FileResponse:
     safe_name = Path(filename).name
     pdf_path = settings.resumes_dir / safe_name
     if not pdf_path.exists():
-        raise HTTPException(status_code=404, detail="Resume PDF not found")
+        # Ephemeral cloud filesystems (e.g. Render) lose local PDFs on restart; regenerate on-the-fly from DB
+        opp = None
+        with db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT o.*, a.resume_pdf_path, a.cover_letter, a.tailored_summary,
+                       a.user_verified, a.applied_at, a.notes
+                FROM opportunities o
+                JOIN applications a ON o.id = a.opportunity_id
+                WHERE a.resume_pdf_path LIKE ?
+                LIMIT 1
+                """,
+                (f"%{safe_name}",),
+            ).fetchone()
+            if row:
+                opp = db._deserialize_row(row)
+        if not opp:
+            import re as _re
+            m = _re.search(r"_(\d+)\.pdf$", safe_name)
+            if m:
+                opp = db.get_opportunity(int(m.group(1)))
+        if not opp:
+            raise HTTPException(status_code=404, detail="Resume PDF not found")
+        res = await generate_tailored_pdf(opp)
+        pdf_path = Path(res["pdf_path"])
+        db.save_application_draft(
+            opp_id=opp["id"],
+            resume_pdf_path=res["pdf_path"],
+            cover_letter=opp.get("cover_letter") or res["cover_letter"],
+            tailored_summary=res["tailored_summary"],
+        )
     return FileResponse(
         path=str(pdf_path),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{safe_name}"'},
+        headers={"Content-Disposition": f'inline; filename="{pdf_path.name}"'},
     )
 
 
