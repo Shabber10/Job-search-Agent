@@ -483,12 +483,12 @@ async def generate_tailored_pdf(opp: dict[str, Any]) -> dict[str, str]:
                 }
             }
         }""", fallback_groups)
-        # Incremental 4-stage 1-page A4 auto-fit guard (keep all 3 projects & 1-2 lines bottom margin)
+        # Incremental 4-stage 1-page A4 auto-fit guard (A4 printable height = 1062px at 96dpi)
         scroll_h = await page.evaluate("document.documentElement.scrollHeight")
-        if scroll_h > 995:
+        if scroll_h > 1015:
             await page.add_style_tag(content="header{margin-bottom:5px;} h2{margin-bottom:2.5px;} section{margin-bottom:4px;} .item{margin-bottom:2.5px;} .edu-item{margin-bottom:1.5px;}")
             scroll_h = await page.evaluate("document.documentElement.scrollHeight")
-        if scroll_h > 1020:
+        if scroll_h > 1040:
             await page.evaluate("""() => {
                 const c = document.getElementById('sec-certs');
                 const a = document.getElementById('sec-ach');
@@ -506,7 +506,7 @@ async def generate_tailored_pdf(opp: dict[str, Any]) -> dict[str, str]:
             }""")
             await page.add_style_tag(content="body{font-size:9.3pt;line-height:1.21;} li{font-size:9.1pt;} .objective{font-size:9.3pt;} .skills-list p{font-size:9.2pt;}")
             scroll_h = await page.evaluate("document.documentElement.scrollHeight")
-        if scroll_h > 1035:
+        if scroll_h > 1055:
             await page.evaluate("""() => {
                 for (const h2 of document.querySelectorAll('section h2')) {
                     if (h2.textContent.trim().toLowerCase() === 'projects') {
@@ -519,7 +519,7 @@ async def generate_tailored_pdf(opp: dict[str, Any]) -> dict[str, str]:
                 }
             }""")
             scroll_h = await page.evaluate("document.documentElement.scrollHeight")
-        if scroll_h > 1045:
+        if scroll_h > 1062:
             await page.evaluate("""() => {
                 for (const h2 of document.querySelectorAll('section h2')) {
                     if (h2.textContent.trim().toLowerCase() === 'projects') {
