@@ -157,13 +157,13 @@ export default function ProfileSetupWizard({ initialProfile, onSaved, onCancel }
         </div>
 
         {/* Stepper */}
-        <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-2">
+        <div className="thin-scroll px-4 sm:px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-nowrap overflow-x-auto gap-2">
           {STEPS.map((label, idx) => (
             <button
               key={label}
               type="button"
               onClick={() => setStep(idx)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
                 step === idx
                   ? "bg-blue-600 text-white"
                   : idx < step
@@ -192,19 +192,19 @@ export default function ProfileSetupWizard({ initialProfile, onSaved, onCancel }
                   <p className="text-xs font-semibold text-slate-800">Auto-Import from GitHub</p>
                   <p className="text-xs text-slate-500">Pull your name, portfolio, and top repositories with dates.</p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="w-full sm:w-auto flex items-center gap-2">
                   <input
                     type="text"
                     value={ghUser}
                     onChange={(e) => setGhUser(e.target.value)}
                     placeholder="GitHub username"
-                    className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 bg-white"
+                    className="min-w-0 flex-1 sm:w-44 px-3 py-1.5 text-sm rounded-lg border border-slate-300 bg-white"
                   />
                   <button
                     type="button"
                     disabled={importing}
                     onClick={handleGitHubImport}
-                    className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    className="shrink-0 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     {importing ? "Importing..." : "Import"}

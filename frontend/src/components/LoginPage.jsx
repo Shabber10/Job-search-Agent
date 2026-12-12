@@ -96,8 +96,8 @@ export default function LoginPage({ onAuthenticated }) {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
-      {/* Left Executive Brand Panel */}
-      <div className="relative lg:w-[48%] overflow-hidden bg-[#0b1120] text-white p-8 sm:p-12 lg:p-16 flex flex-col justify-between">
+      {/* Left Executive Brand Panel (below auth card on mobile, left split on desktop) */}
+      <div className="order-2 lg:order-1 relative lg:w-[48%] overflow-hidden bg-[#0b1120] text-white p-7 sm:p-12 lg:p-16 flex flex-col justify-between">
         <div
           className="pointer-events-none absolute inset-0 opacity-40"
           style={{
@@ -165,9 +165,18 @@ export default function LoginPage({ onAuthenticated }) {
         </div>
       </div>
 
-      {/* Right Auth Panel */}
-      <div className="flex-1 flex items-center justify-center p-6 sm:p-10 lg:p-14">
-        <div className="w-full max-w-md rounded-3xl border border-slate-200/80 bg-white p-7 sm:p-9 shadow-xl shadow-slate-200/60">
+      {/* Right Auth Panel (first above-the-fold on mobile) */}
+      <div className="order-1 lg:order-2 flex-1 flex flex-col items-center justify-center p-4 sm:p-10 lg:p-14">
+        <div className="mb-4 flex items-center gap-2.5 lg:hidden">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-blue-600 shadow-md">
+            <Briefcase className="h-5 w-5 text-white" />
+          </div>
+          <div>
+            <div className="font-display text-base font-extrabold text-slate-900">CareerPilot AI</div>
+            <div className="text-[11px] text-slate-500">Official Career &amp; ATS Portal</div>
+          </div>
+        </div>
+        <div className="w-full max-w-md rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-9 shadow-xl shadow-slate-200/60">
           {(mode === "login" || mode === "register") && (
             <div className="grid grid-cols-2 rounded-2xl bg-slate-100 p-1.5 mb-7">
               <button

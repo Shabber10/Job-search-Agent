@@ -43,6 +43,7 @@ export default function App() {
   const [autoSettings, setAutoSettings] = useState(null);
   const [runningAuto, setRunningAuto] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [mobileShowDetail, setMobileShowDetail] = useState(false);
 
   const showToast = (message, type = "success") => {
     setToast({ message, type });
@@ -516,11 +517,11 @@ export default function App() {
             />
           </div>
         ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row lg:overflow-hidden">
-          {/* Center Column: Independent Scrollable Job List */}
+        <div className="flex min-w-0 flex-1 flex-col gap-3 p-3 lg:flex-row lg:overflow-hidden">
+          {/* Center Column: Independent Scrollable Job List (hidden on mobile when inspecting a job) */}
           <section
             aria-label="Opportunity list"
-            className="thin-scroll flex w-full shrink-0 flex-col gap-2 lg:h-full lg:w-[330px] lg:overflow-y-auto lg:pr-1"
+            className={`thin-scroll ${mobileShowDetail ? "hidden lg:flex" : "flex"} w-full shrink-0 flex-col gap-2 lg:h-full lg:w-[330px] lg:overflow-y-auto lg:pr-1`}
           >
             {loading ? (
               <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white py-20 text-xs text-slate-500">
@@ -541,7 +542,10 @@ export default function App() {
                 return (
                     <button
                     key={opp.id}
-                    onClick={() => setSelectedId(opp.id)}
+                    onClick={() => {
+                      setSelectedId(opp.id);
+                      setMobileShowDetail(true);
+                    }}
                     className={`w-full rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
                       isSelected
                         ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600 shadow-sm"
@@ -602,7 +606,21 @@ export default function App() {
           </section>
 
           {/* Right Column: Independent Scrollable Detail & PDF Inspector */}
-          <section aria-label="Opportunity details" className="thin-scroll min-w-0 flex-1 pb-20 lg:h-full lg:overflow-y-auto lg:pr-1">
+          <section
+            aria-label="Opportunity details"
+            className={`thin-scroll ${mobileShowDetail ? "block" : "hidden lg:block"} min-w-0 flex-1 pb-20 lg:h-full lg:overflow-y-auto lg:pr-1`}
+          >
+            {mobileShowDetail && (
+              <div className="mb-2.5 lg:hidden">
+                <button
+                  type="button"
+                  onClick={() => setMobileShowDetail(false)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 cursor-pointer"
+                >
+                  &larr; Back to All Jobs
+                </button>
+              </div>
+            )}
             <JobDetailPane
               opp={activeOpp}
               details={activeOpp ? detailsMap[activeOpp.id] : null}
