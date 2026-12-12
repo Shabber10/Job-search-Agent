@@ -229,6 +229,15 @@ def test_multi_user_auth_and_isolation(tmp_path: Path, monkeypatch):
     assert reg_b.status_code == 200
     assert client_b.get("/api/opportunities").json()["count"] == 0
     assert client_a.get("/api/opportunities").json()["count"] == 1
+    assert client_a.get("/api/admin/users").status_code == 403
+
+    from app.auth import SESSION_COOKIE, create_session_token
+    admin_client = TestClient(app)
+    admin_client.cookies.set(SESSION_COOKIE, create_session_token(1, "shabberhussain934@gmail.com"))
+    me_admin = admin_client.get("/api/auth/me").json()
+    assert me_admin["user"]["is_admin"] is True
+    assert me_admin["is_complete"] is True
+    assert admin_client.get("/api/admin/users").status_code == 200
 
     html, _ = asyncio.run(render_resume_html({"id": 1, "title": "Backend Engineer", "company_or_client": "FinPay", "raw_description": "Python FastAPI PostgreSQL"}, profile=custom_profile))
     assert "PRIYA SHARMA" in html

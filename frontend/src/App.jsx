@@ -452,6 +452,7 @@ export default function App() {
           onOpenLogin={handleOpenLogin}
           onSendEmail={handleSendEmail}
           profile={profile}
+          isAdmin={Boolean(authUser?.is_admin)}
           onLogout={handleLogout}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}

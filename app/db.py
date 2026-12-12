@@ -239,6 +239,7 @@ class Database:
                     email TEXT NOT NULL UNIQUE,
                     password_hash TEXT NOT NULL,
                     full_name TEXT NOT NULL DEFAULT '',
+                    is_admin INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS candidate_profiles (
@@ -246,6 +247,14 @@ class Database:
                     profile_json TEXT NOT NULL,
                     is_complete INTEGER NOT NULL DEFAULT 0,
                     updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS password_resets (
+                    id {pk_def},
+                    email TEXT NOT NULL,
+                    otp_hash TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    used INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
                 );
                 """
             )
@@ -267,51 +276,98 @@ class Database:
             if self.use_postgres:
                 for tbl in user_tables:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS user_id INTEGER NOT NULL DEFAULT 1")
+                conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER NOT NULL DEFAULT 0")
                 conn.execute("ALTER TABLE opportunities DROP CONSTRAINT IF EXISTS opportunities_url_key")
             else:
                 cols = [r["name"] for r in conn.execute("PRAGMA table_info(opportunities)").fetchall()]
                 if "structured_details" not in cols:
                     conn.execute("ALTER TABLE opportunities ADD COLUMN structured_details TEXT NOT NULL DEFAULT ''")
+                ucols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+                if "is_admin" not in ucols:
+                    conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
                 for tbl in user_tables:
                     tcols = [r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
                     if "user_id" not in tcols:
                         conn.execute(f"ALTER TABLE {tbl} ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
 
-            # Seed default primary user (user_id=1) if users table is empty
-            existing_users = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
-            cnt = existing_users["cnt"] if isinstance(existing_users, dict) else existing_users[0]
-            if int(cnt) == 0:
-                import os as _os
-                import secrets as _secrets
-                from .auth import hash_password
-                from .profile_facts import CANDIDATE_FACTS
+            # Seed default primary admin user (shabberhussain934@gmail.com) and preserve profile
+            import os as _os
+            import secrets as _secrets
+            from .auth import hash_password
+            from .profile_facts import CANDIDATE_FACTS
 
-                seed_pw = _os.getenv("SEED_USER_PASSWORD", "").strip() or _secrets.token_urlsafe(18)
+            admin_email = CANDIDATE_FACTS["email"].lower()
+            existing_admin = conn.execute("SELECT id FROM users WHERE email = ?", (admin_email,)).fetchone()
+            seed_pw = _os.getenv("SEED_USER_PASSWORD", "").strip()
+            if not existing_admin:
+                pw_to_use = seed_pw or _secrets.token_urlsafe(18)
                 conn.execute(
-                    "INSERT INTO users (email, password_hash, full_name, created_at) VALUES (?, ?, ?, ?)",
-                    (
-                        CANDIDATE_FACTS["email"].lower(),
-                        hash_password(seed_pw),
-                        CANDIDATE_FACTS["name"].title(),
-                        _utc_now(),
-                    ),
+                    "INSERT INTO users (email, password_hash, full_name, is_admin, created_at) VALUES (?, ?, ?, 1, ?)",
+                    (admin_email, hash_password(pw_to_use), CANDIDATE_FACTS["name"].title(), _utc_now()),
                 )
-                seeded = conn.execute(
-                    "SELECT id FROM users WHERE email = ?", (CANDIDATE_FACTS["email"].lower(),)
-                ).fetchone()
-                seed_uid = int(seeded["id"]) if seeded else 1
+                existing_admin = conn.execute("SELECT id FROM users WHERE email = ?", (admin_email,)).fetchone()
+            else:
+                conn.execute("UPDATE users SET is_admin = 1 WHERE email = ?", (admin_email,))
+                if seed_pw:
+                    conn.execute("UPDATE users SET password_hash = ? WHERE email = ?", (hash_password(seed_pw), admin_email))
+
+            seed_uid = int(existing_admin["id"]) if existing_admin else 1
+            existing_prof = conn.execute("SELECT user_id FROM candidate_profiles WHERE user_id = ?", (seed_uid,)).fetchone()
+            if not existing_prof:
                 conn.execute(
-                    "INSERT INTO candidate_profiles (user_id, profile_json, is_complete, updated_at) VALUES (?, ?, 1, ?)",
+                    "INSERT INTO candidate_profiles (user_id, profile_json, is_complete, updated_at) VALUES (?, ?, 1, ?) ON CONFLICT(user_id) DO NOTHING",
                     (seed_uid, json.dumps(CANDIDATE_FACTS), _utc_now()),
                 )
 
-    def create_user(self, email: str, password_hash: str, full_name: str = "") -> int:
+    def create_password_reset(self, email: str, otp_hash: str, expires_at: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO password_resets (email, otp_hash, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
+                (email.strip().lower(), otp_hash, expires_at, _utc_now()),
+            )
+
+    def verify_and_consume_password_reset(self, email: str, otp_hash: str) -> bool:
+        now = _utc_now()
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id, expires_at FROM password_resets
+                WHERE email = ? AND otp_hash = ? AND used = 0
+                ORDER BY id DESC LIMIT 1
+                """,
+                (email.strip().lower(), otp_hash),
+            ).fetchone()
+            if not row or str(row["expires_at"]) < now:
+                return False
+            conn.execute("UPDATE password_resets SET used = 1 WHERE id = ?", (int(row["id"]),))
+            return True
+
+    def update_user_password(self, email: str, new_password_hash: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE email = ?",
+                (new_password_hash, email.strip().lower()),
+            )
+
+    def create_user(self, email: str, password_hash: str, full_name: str = "", is_admin: bool = False) -> int:
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO users (email, password_hash, full_name, created_at) VALUES (?, ?, ?, ?)",
-                (email.strip().lower(), password_hash, full_name.strip(), _utc_now()),
+                "INSERT INTO users (email, password_hash, full_name, is_admin, created_at) VALUES (?, ?, ?, ?, ?)",
+                (email.strip().lower(), password_hash, full_name.strip(), 1 if is_admin else 0, _utc_now()),
             )
             return int(cur.lastrowid)
+
+    def list_users(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, email, full_name, is_admin, created_at FROM users ORDER BY id ASC"
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["is_admin"] = bool(d.get("is_admin", 0))
+            out.append(d)
+        return out
 
     def get_user_by_email(self, email: str) -> dict[str, Any] | None:
         with self.connect() as conn:

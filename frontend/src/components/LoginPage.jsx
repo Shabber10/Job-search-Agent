@@ -2,18 +2,56 @@ import React, { useState } from "react";
 import { Briefcase, CheckCircle2, Lock, Mail, ShieldCheck, User, ArrowRight } from "lucide-react";
 
 export default function LoginPage({ onAuthenticated }) {
-  const [mode, setMode] = useState("login"); // "login" | "register"
+  const [mode, setMode] = useState("login"); // "login" | "register" | "forgot" | "reset"
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [otp, setOtp] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
+    setInfo("");
     setLoading(true);
     try {
+      if (mode === "forgot") {
+        const res = await fetch("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setError(data.detail || "Could not send reset code.");
+          return;
+        }
+        setInfo(data.message || "Reset code sent.");
+        setMode("reset");
+        return;
+      }
+
+      if (mode === "reset") {
+        const res = await fetch("/api/auth/reset-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, otp, new_password: newPassword }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setError(data.detail || "Invalid or expired reset code.");
+          return;
+        }
+        setInfo(data.message || "Password updated. Please sign in.");
+        setOtp("");
+        setNewPassword("");
+        setMode("login");
+        return;
+      }
+
       const endpoint = mode === "login" ? "/api/auth/login" : "/api/auth/register";
       const body = mode === "login" ? { email, password } : { email, password, full_name: fullName };
       const res = await fetch(endpoint, {
@@ -100,13 +138,29 @@ export default function LoginPage({ onAuthenticated }) {
           </div>
 
           <h3 className="text-xl font-bold text-slate-900 mb-1">
-            {mode === "login" ? "Welcome back" : "Create your candidate account"}
+            {mode === "login"
+              ? "Welcome back"
+              : mode === "register"
+              ? "Create your candidate account"
+              : mode === "forgot"
+              ? "Reset your password"
+              : "Enter 6-digit reset code"}
           </h3>
           <p className="text-sm text-slate-500 mb-6">
             {mode === "login"
               ? "Sign in to access your jobs, tailored resumes, and applications."
-              : "Set up your private workspace in under 2 minutes."}
+              : mode === "register"
+              ? "Set up your private workspace in under 2 minutes."
+              : mode === "forgot"
+              ? "We will send a 6-digit verification code to your email."
+              : "Check your inbox for the 6-digit code and choose a new password."}
           </p>
+
+          {info && (
+            <div className="mb-4 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-sm text-emerald-700">
+              {info}
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-sm text-rose-700">
@@ -147,30 +201,89 @@ export default function LoginPage({ onAuthenticated }) {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Password</label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+            {(mode === "login" || mode === "register") && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">Password</label>
+                  {mode === "login" && (
+                    <button
+                      type="button"
+                      onClick={() => { setMode("forgot"); setError(""); setInfo(""); }}
+                      className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
               </div>
-            </div>
+            )}
+
+            {mode === "reset" && (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">6-Digit Code</label>
+                  <input
+                    type="text"
+                    required
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value)}
+                    placeholder="123456"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">New Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </>
+            )}
 
             <button
               type="submit"
               disabled={loading}
               className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
             >
-              {loading ? "Please wait..." : mode === "login" ? "Sign In to Portal" : "Create Account & Continue"}
+              {loading
+                ? "Please wait..."
+                : mode === "login"
+                ? "Sign In to Portal"
+                : mode === "register"
+                ? "Create Account & Continue"
+                : mode === "forgot"
+                ? "Send 6-Digit Reset Code"
+                : "Update Password"}
               {!loading && <ArrowRight className="w-4 h-4" />}
             </button>
+
+            {(mode === "forgot" || mode === "reset") && (
+              <button
+                type="button"
+                onClick={() => { setMode("login"); setError(""); setInfo(""); }}
+                className="w-full text-center text-xs font-semibold text-slate-500 hover:text-slate-700 pt-1 cursor-pointer"
+              >
+                Back to Sign In
+              </button>
+            )}
           </form>
         </div>
       </div>

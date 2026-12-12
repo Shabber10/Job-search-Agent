@@ -40,6 +40,7 @@ export function Sidebar({
   onOpenLogin,
   onSendEmail,
   profile,
+  isAdmin = false,
   onLogout,
   mobileOpen = false,
   onCloseMobile,
@@ -99,7 +100,14 @@ export function Sidebar({
                 {initials}
               </div>
               <div className="min-w-0">
-                <div className="truncate text-sm font-bold text-white">{displayName}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-sm font-bold text-white">{displayName}</span>
+                  {isAdmin && (
+                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300 border border-amber-400/30">
+                      Admin
+                    </span>
+                  )}
+                </div>
                 <div className="truncate text-[11px] text-slate-400">{subtitle}</div>
               </div>
             </div>

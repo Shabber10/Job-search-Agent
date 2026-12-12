@@ -132,3 +132,28 @@ def send_recruiter_application_email(
         server.sendmail(sender, [to_email], msg.as_string())
 
     return {"sent_to": to_email, "subject": subject, "attachment": pdf.name}
+
+
+def send_password_reset_email(to_email: str, otp_code: str) -> dict[str, Any]:
+    """Send a 6-digit password reset code via SMTP."""
+    if not is_email_configured():
+        raise RuntimeError("SMTP credentials are not configured.")
+
+    sender = settings.mail_default_sender or settings.mail_username
+    subject = "CareerPilot AI — Password Reset Code"
+    body = (
+        f"Your 6-digit password reset code is: {otp_code}\n\n"
+        "This code expires in 15 minutes. If you did not request a reset, you can safely ignore this email."
+    )
+    msg = MIMEText(body, "plain", "utf-8")
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = to_email
+
+    with smtplib.SMTP(settings.mail_server, settings.mail_port, timeout=20) as server:
+        if settings.mail_use_tls:
+            server.starttls()
+        server.login(settings.mail_username, settings.mail_password)
+        server.sendmail(sender, [to_email], msg.as_string())
+
+    return {"sent_to": to_email}

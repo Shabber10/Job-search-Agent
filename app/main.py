@@ -33,7 +33,7 @@ from app.db import Database
 from app.job_details import extract_full_job_details
 from app.llm_client import llm_client
 from app.matcher import score_opportunity
-from app.notifier import is_email_configured, send_jobs_digest_email, send_recruiter_application_email
+from app.notifier import is_email_configured, send_jobs_digest_email, send_password_reset_email, send_recruiter_application_email
 from app.profile_facts import BLANK_PROFILE_TEMPLATE, get_active_profile
 from app.profile_importer import import_github_profile
 from app.resume_builder import generate_tailored_pdf
@@ -84,6 +84,16 @@ class ProfileUpdateRequest(BaseModel):
 
 class GitHubImportRequest(BaseModel):
     username: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    otp: str
+    new_password: str
 
 
 class ScrapeRequest(BaseModel):
@@ -259,7 +269,7 @@ def register_user(req: RegisterRequest, response: Response) -> dict[str, Any]:
     prof_rec = db.save_profile(uid, blank, is_complete=False)
     _set_session_cookie(response, uid, email)
     return {
-        "user": {"id": uid, "email": email, "full_name": req.full_name.strip()},
+        "user": {"id": uid, "email": email, "full_name": req.full_name.strip(), "is_admin": False},
         "profile": prof_rec["profile"],
         "is_complete": prof_rec["is_complete"],
     }
@@ -274,7 +284,12 @@ def login_user(req: LoginRequest, response: Response) -> dict[str, Any]:
     _set_session_cookie(response, int(user["id"]), user["email"])
     prof_rec = db.get_profile(int(user["id"]))
     return {
-        "user": {"id": int(user["id"]), "email": user["email"], "full_name": user.get("full_name", "")},
+        "user": {
+            "id": int(user["id"]),
+            "email": user["email"],
+            "full_name": user.get("full_name", ""),
+            "is_admin": bool(user.get("is_admin", 0)),
+        },
         "profile": (prof_rec or {}).get("profile") or get_active_profile(db, int(user["id"])),
         "is_complete": bool((prof_rec or {}).get("is_complete", False)),
     }
@@ -286,16 +301,63 @@ def logout_user(response: Response) -> dict[str, str]:
     return {"status": "logged_out"}
 
 
+@app.post("/api/auth/forgot-password")
+def forgot_password(req: ForgotPasswordRequest) -> dict[str, str]:
+    import hashlib
+    import secrets
+    from datetime import datetime, timedelta, timezone
+
+    email = req.email.strip().lower()
+    user = db.get_user_by_email(email)
+    if user:
+        otp = str(secrets.randbelow(900000) + 100000)
+        otp_hash = hashlib.sha256(otp.encode("utf-8")).hexdigest()
+        expires = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
+        db.create_password_reset(email, otp_hash, expires)
+        if is_email_configured():
+            try:
+                send_password_reset_email(email, otp)
+            except Exception:
+                pass
+    return {"message": "If an account exists for that email, a 6-digit reset code has been sent."}
+
+
+@app.post("/api/auth/reset-password")
+def reset_password(req: ResetPasswordRequest) -> dict[str, str]:
+    import hashlib
+
+    email = req.email.strip().lower()
+    if len(req.new_password) < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
+    otp_hash = hashlib.sha256(req.otp.strip().encode("utf-8")).hexdigest()
+    if not db.verify_and_consume_password_reset(email, otp_hash):
+        raise HTTPException(status_code=400, detail="Invalid or expired reset code.")
+    db.update_user_password(email, hash_password(req.new_password))
+    return {"status": "password_reset", "message": "Password updated. You can now sign in."}
+
+
 @app.get("/api/auth/me")
 def get_me(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     uid = int(user["id"])
     prof_rec = db.get_profile(uid)
     return {
-        "user": {"id": uid, "email": user["email"], "full_name": user.get("full_name", "")},
+        "user": {
+            "id": uid,
+            "email": user["email"],
+            "full_name": user.get("full_name", ""),
+            "is_admin": bool(user.get("is_admin", 0)),
+        },
         "profile": (prof_rec or {}).get("profile") or get_active_profile(db, uid),
         "is_complete": bool((prof_rec or {}).get("is_complete", False)),
         "llm_configured": llm_client.is_configured(),
     }
+
+
+@app.get("/api/admin/users")
+def admin_list_users(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return {"users": db.list_users()}
 
 
 @app.get("/api/profile")
