@@ -476,10 +476,24 @@ async def generate_tailored_pdf(opp: dict[str, Any]) -> dict[str, str]:
                 }
             }
         }""", fallback_groups)
-        # Auto-fit guard: keep strictly on 1 A4 page with 1-2 lines bottom margin
+        # Progressive 3-stage 1-page A4 auto-fit guard (zero tolerance for page 2 spillover)
         scroll_h = await page.evaluate("document.documentElement.scrollHeight")
-        if scroll_h > 990:
-            await page.add_style_tag(content="body{font-size:9.3pt;line-height:1.21;} section{margin-bottom:4px;} .item{margin-bottom:3px;} li{font-size:9.1pt;}")
+        if scroll_h > 995:
+            await page.add_style_tag(content="header{margin-bottom:5px;} h2{margin-bottom:2.5px;} section{margin-bottom:4px;} .item{margin-bottom:2.5px;} .edu-item{margin-bottom:1.5px;}")
+            scroll_h = await page.evaluate("document.documentElement.scrollHeight")
+        if scroll_h > 1020:
+            await page.add_style_tag(content="body{font-size:9.2pt;line-height:1.19;} li{font-size:9.0pt;} .objective{font-size:9.2pt;} .skills-list p{font-size:9.1pt;}")
+            scroll_h = await page.evaluate("document.documentElement.scrollHeight")
+        if scroll_h > 1035:
+            await page.evaluate("""() => {
+                const projItems = document.querySelectorAll('section h2');
+                for (const h2 of projItems) {
+                    if (h2.textContent.trim().toLowerCase() === 'projects') {
+                        const items = h2.parentElement.querySelectorAll('.item');
+                        if (items.length > 2) items[items.length - 1].remove();
+                    }
+                }
+            }""")
         await page.pdf(
             path=str(pdf_path),
             format="A4",
