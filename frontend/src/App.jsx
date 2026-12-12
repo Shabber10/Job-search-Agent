@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Loader2, RefreshCw, Search } from "lucide-react";
+import { Loader2, Menu, RefreshCw, Search } from "lucide-react";
 import { AgentChatDrawer } from "./components/AgentChatDrawer";
 import { AutomationCenter } from "./components/AutomationCenter";
 import { JobDetailPane } from "./components/JobDetailPane";
@@ -35,6 +35,7 @@ export default function App() {
   const [interviews, setInterviews] = useState([]);
   const [autoSettings, setAutoSettings] = useState(null);
   const [runningAuto, setRunningAuto] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const showToast = (message, type = "success") => {
     setToast({ message, type });
@@ -380,14 +381,25 @@ export default function App() {
           onToggleBrowserSource={toggleBrowserSource}
           onOpenLogin={handleOpenLogin}
           onSendEmail={handleSendEmail}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
         />
       </div>
 
       {/* Center Master List + Right Detail Inspector */}
       <div className="flex min-w-0 flex-1 flex-col lg:h-screen lg:overflow-hidden">
         {/* Top Search & Scan Bar */}
-        <header className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3">
-          <div className="relative min-w-[240px] flex-1">
+        <header className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-4 sm:py-3">
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(true)}
+            aria-label="Open menu and filters"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 lg:hidden"
+          >
+            <Menu className="h-4 w-4" />
+            Menu
+          </button>
+          <div className="relative min-w-[180px] flex-1">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
@@ -517,7 +529,7 @@ export default function App() {
           </section>
 
           {/* Right Column: Independent Scrollable Detail & PDF Inspector */}
-          <section aria-label="Opportunity details" className="thin-scroll min-w-0 flex-1 lg:h-full lg:overflow-y-auto lg:pr-1">
+          <section aria-label="Opportunity details" className="thin-scroll min-w-0 flex-1 pb-20 lg:h-full lg:overflow-y-auto lg:pr-1">
             <JobDetailPane
               opp={activeOpp}
               details={activeOpp ? detailsMap[activeOpp.id] : null}

@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   Sparkles,
   Wrench,
+  X,
 } from "lucide-react";
 
 const BROWSER_SOURCES = [
@@ -36,6 +37,8 @@ export function Sidebar({
   onToggleBrowserSource,
   onOpenLogin,
   onSendEmail,
+  mobileOpen = false,
+  onCloseMobile,
 }) {
   const navItems = [
     { id: "all", label: "All Matches", count: stats.total, icon: Briefcase },
@@ -51,18 +54,43 @@ export function Sidebar({
   ];
 
   return (
-    <aside className="flex w-full shrink-0 flex-col justify-between bg-slate-900 text-slate-100 lg:h-screen lg:w-56">
+    <>
+      {mobileOpen && (
+        <div
+          onClick={onCloseMobile}
+          className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden"
+        />
+      )}
+      <aside
+        className={`thin-scroll flex flex-col justify-between bg-slate-900 text-slate-100 ${
+          mobileOpen
+            ? "fixed inset-y-0 left-0 z-50 w-72 overflow-y-auto shadow-2xl"
+            : "hidden"
+        } lg:static lg:flex lg:h-screen lg:w-56 lg:shrink-0 lg:overflow-y-auto`}
+      >
       <div className="space-y-6 p-4">
         {/* Candidate Brand Header */}
         <div className="rounded-xl border border-slate-800 bg-slate-800/70 p-3.5">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">
-              SH
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">
+                SH
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold text-white">Shabber Hussain</div>
+                <div className="text-[11px] text-slate-400">2026 CSE &bull; 7.26 CGPA</div>
+              </div>
             </div>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-bold text-white">Shabber Hussain</div>
-              <div className="text-[11px] text-slate-400">2026 CSE &bull; 7.26 CGPA</div>
-            </div>
+            {mobileOpen && (
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                aria-label="Close navigation"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-700 hover:text-white lg:hidden"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
             <span className="rounded bg-slate-900/90 px-2 py-0.5 text-slate-300">₹6+ LPA</span>
@@ -84,7 +112,10 @@ export function Sidebar({
             return (
               <button
                 key={item.id}
-                onClick={() => onSelectTab(item.id)}
+                onClick={() => {
+                  onSelectTab(item.id);
+                  onCloseMobile?.();
+                }}
                 className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
                   active
                     ? "bg-blue-600 text-white"
@@ -182,5 +213,6 @@ export function Sidebar({
         </button>
       </div>
     </aside>
+    </>
   );
 }
