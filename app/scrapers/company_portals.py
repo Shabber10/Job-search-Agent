@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import httpx
 from bs4 import BeautifulSoup
@@ -28,13 +29,14 @@ INDIA_LOC_RE = re.compile(r"\b(india|hyderabad|bengaluru|bangalore|chennai|pune|
 
 async def fetch_greenhouse_india(limit_per_company: int = 15) -> list[RawOpportunity]:
     results: list[RawOpportunity] = []
-    async with httpx.AsyncClient(timeout=18.0, headers=HEADERS) as client:
-        for company, slug in GREENHOUSE_BOARDS:
+    async with httpx.AsyncClient(timeout=8.0, headers=HEADERS) as client:
+        resps = await asyncio.gather(
+            *[client.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true") for _, slug in GREENHOUSE_BOARDS],
+            return_exceptions=True,
+        )
+        for (company, _), resp in zip(GREENHOUSE_BOARDS, resps):
             try:
-                resp = await client.get(
-                    f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
-                )
-                if resp.status_code != 200:
+                if isinstance(resp, Exception) or resp.status_code != 200:
                     continue
                 jobs = resp.json().get("jobs", [])
                 count = 0
@@ -120,10 +122,10 @@ async def fetch_careersat_tech(limit: int = 25) -> list[RawOpportunity]:
         "https://careersat.tech/jobs/in/bengaluru",
     ]
     try:
-        async with httpx.AsyncClient(timeout=15.0, headers=HEADERS, follow_redirects=True) as client:
-            for page_url in urls:
-                resp = await client.get(page_url)
-                if resp.status_code != 200:
+        async with httpx.AsyncClient(timeout=8.0, headers=HEADERS, follow_redirects=True) as client:
+            resps = await asyncio.gather(*[client.get(u) for u in urls], return_exceptions=True)
+            for resp in resps:
+                if isinstance(resp, Exception) or resp.status_code != 200:
                     continue
                 soup = BeautifulSoup(resp.text, "html.parser")
                 for a in soup.find_all("a", href=True):
@@ -157,8 +159,14 @@ async def fetch_careersat_tech(limit: int = 25) -> list[RawOpportunity]:
 
 
 async def collect_company_portals() -> list[RawOpportunity]:
+    batches = await asyncio.gather(
+        fetch_greenhouse_india(),
+        fetch_lever_india(),
+        fetch_careersat_tech(),
+        return_exceptions=True,
+    )
     all_items: list[RawOpportunity] = []
-    for fn in (fetch_greenhouse_india, fetch_lever_india, fetch_careersat_tech):
-        items = await fn()
-        all_items.extend([i for i in items if i.url])
+    for batch in batches:
+        if isinstance(batch, list):
+            all_items.extend([i for i in batch if i.url])
     return all_items

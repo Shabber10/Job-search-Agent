@@ -184,8 +184,20 @@ async def run_discovery_pipeline(
             raw_items.extend(b_items)
             warnings.extend(b_warnings)
 
-        new_added = 0
+        # Skip already-known URLs before running LLM scoring
+        known_urls = db.get_existing_urls(user_id=user_id)
+        seen_batch: set[str] = set()
+        new_items = []
         for item in raw_items:
+            if item.url and item.url not in known_urls and item.url not in seen_batch:
+                seen_batch.add(item.url)
+                new_items.append(item)
+
+        from app.matcher import _deterministic_score
+
+        sem = asyncio.Semaphore(8)
+
+        async def _score_one(idx: int, item: Any) -> dict[str, Any]:
             opp_dict = {
                 "source": item.source,
                 "post_type": item.post_type,
@@ -198,11 +210,16 @@ async def run_discovery_pipeline(
                 "deadline": item.deadline,
                 "raw_description": item.raw_description,
             }
-            scored = await score_opportunity(opp_dict, profile=profile)
+            if idx < 20:
+                async with sem:
+                    scored = await score_opportunity(opp_dict, profile=profile)
+            else:
+                scored = _deterministic_score(opp_dict, profile)
             opp_dict.update(scored)
-            _, is_new = db.upsert_opportunity(opp_dict, user_id=user_id)
-            if is_new:
-                new_added += 1
+            return opp_dict
+
+        scored_items = await asyncio.gather(*[_score_one(i, it) for i, it in enumerate(new_items)])
+        new_added = db.upsert_opportunities_batch(scored_items, user_id=user_id)
 
         db.log_scrape_finish(run_id, len(raw_items), new_added, "; ".join(warnings))
         return {

@@ -416,6 +416,60 @@ class Database:
                 conn.execute("UPDATE users SET full_name = ? WHERE id = ?", (str(profile["name"]).strip(), user_id))
         return self.get_profile(user_id) or {"user_id": user_id, "profile": profile, "is_complete": is_complete, "updated_at": now}
 
+    def get_existing_urls(self, user_id: int = 1) -> set[str]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT url FROM opportunities WHERE user_id = ?", (user_id,)).fetchall()
+        return {str(r["url"]) for r in rows if r and r.get("url")}
+
+    def upsert_opportunities_batch(self, items: list[dict[str, Any]], user_id: int = 1) -> int:
+        """Insert a batch of new opportunities using a single DB connection; returns count added."""
+        if not items:
+            return 0
+        now = _utc_now()
+        added = 0
+        with self.connect() as conn:
+            existing_rows = conn.execute("SELECT url FROM opportunities WHERE user_id = ?", (user_id,)).fetchall()
+            existing = {str(r["url"]) for r in existing_rows if r and r.get("url")}
+            for data in items:
+                if not data.get("url") or data["url"] in existing:
+                    continue
+                existing.add(data["url"])
+                conn.execute(
+                    """
+                    INSERT INTO opportunities (
+                        user_id, source, post_type, title, company_or_client, url,
+                        location, work_mode, salary_raw, salary_label,
+                        eligibility_status, required_skills, optional_skills,
+                        match_score, match_reasons, skill_gaps, deadline,
+                        raw_description, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        user_id,
+                        data["source"],
+                        data.get("post_type", "job"),
+                        data["title"],
+                        data.get("company_or_client", "Unknown"),
+                        data["url"],
+                        data.get("location", "Not specified"),
+                        data.get("work_mode", "Not specified"),
+                        data.get("salary_raw", ""),
+                        data.get("salary_label", "Not disclosed — verify with recruiter"),
+                        data.get("eligibility_status", "Verify 2026 fresher eligibility"),
+                        json.dumps(data.get("required_skills", [])),
+                        json.dumps(data.get("optional_skills", [])),
+                        int(data.get("match_score", 0)),
+                        json.dumps(data.get("match_reasons", [])),
+                        json.dumps(data.get("skill_gaps", [])),
+                        data.get("deadline", ""),
+                        data.get("raw_description", ""),
+                        data.get("status", "new"),
+                        now,
+                    ),
+                )
+                added += 1
+        return added
+
     def upsert_opportunity(self, data: dict[str, Any], user_id: int = 1) -> tuple[int, bool]:
         """Insert an opportunity if its URL is new for this user; return (id, is_new)."""
         with self.connect() as conn:

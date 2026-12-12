@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import httpx
 from app.scrapers.base import RawOpportunity, is_relevant_text
 from app.scrapers.company_portals import collect_company_portals
@@ -12,7 +13,7 @@ HEADERS = {"User-Agent": "ShabberJobAgent/1.0 (local personal job search)"}
 async def fetch_remoteok(limit: int = 25) -> list[RawOpportunity]:
     results: list[RawOpportunity] = []
     try:
-        async with httpx.AsyncClient(timeout=15.0, headers=HEADERS) as client:
+        async with httpx.AsyncClient(timeout=8.0, headers=HEADERS) as client:
             resp = await client.get("https://remoteok.com/api")
             resp.raise_for_status()
             data = resp.json()
@@ -51,7 +52,7 @@ async def fetch_remoteok(limit: int = 25) -> list[RawOpportunity]:
 async def fetch_remotive(limit: int = 25) -> list[RawOpportunity]:
     results: list[RawOpportunity] = []
     try:
-        async with httpx.AsyncClient(timeout=15.0, headers=HEADERS) as client:
+        async with httpx.AsyncClient(timeout=8.0, headers=HEADERS) as client:
             resp = await client.get("https://remotive.com/api/remote-jobs?category=software-dev&limit=50")
             resp.raise_for_status()
             jobs = resp.json().get("jobs", [])
@@ -83,7 +84,7 @@ async def fetch_remotive(limit: int = 25) -> list[RawOpportunity]:
 async def fetch_arbeitnow(limit: int = 25) -> list[RawOpportunity]:
     results: list[RawOpportunity] = []
     try:
-        async with httpx.AsyncClient(timeout=15.0, headers=HEADERS) as client:
+        async with httpx.AsyncClient(timeout=8.0, headers=HEADERS) as client:
             resp = await client.get("https://www.arbeitnow.com/api/job-board-api")
             resp.raise_for_status()
             for item in resp.json().get("data", []):
@@ -115,7 +116,7 @@ async def fetch_reddit_hiring(limit: int = 25) -> list[RawOpportunity]:
     """Fetch [Hiring] freelance & dev posts from r/forhire and r/IndiaDevelopers."""
     results: list[RawOpportunity] = []
     subreddits = ["forhire", "IndiaDevelopers"]
-    async with httpx.AsyncClient(timeout=15.0, headers=HEADERS) as client:
+    async with httpx.AsyncClient(timeout=8.0, headers=HEADERS) as client:
         for sub in subreddits:
             try:
                 resp = await client.get(f"https://www.reddit.com/r/{sub}/new.json?limit=35")
@@ -151,8 +152,16 @@ async def fetch_reddit_hiring(limit: int = 25) -> list[RawOpportunity]:
 
 
 async def collect_all_public() -> list[RawOpportunity]:
+    batches = await asyncio.gather(
+        fetch_remoteok(),
+        fetch_remotive(),
+        fetch_arbeitnow(),
+        fetch_reddit_hiring(),
+        collect_company_portals(),
+        return_exceptions=True,
+    )
     all_items: list[RawOpportunity] = []
-    for fn in (fetch_remoteok, fetch_remotive, fetch_arbeitnow, fetch_reddit_hiring, collect_company_portals):
-        items = await fn()
-        all_items.extend([i for i in items if i.url])
+    for batch in batches:
+        if isinstance(batch, list):
+            all_items.extend([i for i in batch if i.url])
     return all_items
