@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Loader2, RefreshCw, Search } from "lucide-react";
 import { AgentChatDrawer } from "./components/AgentChatDrawer";
+import { AutomationCenter } from "./components/AutomationCenter";
 import { JobDetailPane } from "./components/JobDetailPane";
 import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
@@ -28,6 +29,13 @@ export default function App() {
   const [pdfUrl, setPdfUrl] = useState("");
   const [verified, setVerified] = useState(false);
 
+  // Autonomous Pipeline State
+  const [pendingItems, setPendingItems] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [interviews, setInterviews] = useState([]);
+  const [autoSettings, setAutoSettings] = useState(null);
+  const [runningAuto, setRunningAuto] = useState(false);
+
   const showToast = (message, type = "success") => {
     setToast({ message, type });
   };
@@ -35,15 +43,27 @@ export default function App() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [oppsRes, healthRes] = await Promise.all([
+      const [oppsRes, healthRes, pendRes, evRes, ivRes, setRes] = await Promise.all([
         fetch("/api/opportunities?min_score=0"),
         fetch("/api/health"),
+        fetch("/api/automation/pending"),
+        fetch("/api/automation/events"),
+        fetch("/api/interviews"),
+        fetch("/api/automation/settings"),
       ]);
       const oppsData = await oppsRes.json();
       const healthData = await healthRes.json();
+      const pendData = pendRes.ok ? await pendRes.json() : { items: [] };
+      const evData = evRes.ok ? await evRes.json() : { items: [] };
+      const ivData = ivRes.ok ? await ivRes.json() : { items: [] };
+      const setData = setRes.ok ? await setRes.json() : null;
       const items = oppsData.items || [];
       setOpportunities(items);
       setHealth(healthData);
+      setPendingItems(pendData.items || []);
+      setEvents(evData.items || []);
+      setInterviews(ivData.items || []);
+      setAutoSettings(setData);
       if (!selectedId && items.length > 0) {
         const firstIndia = items.find((o) => !o.eligibility_status?.includes("Outside India")) || items[0];
         setSelectedId(firstIndia.id);
@@ -74,8 +94,11 @@ export default function App() {
       applied: opportunities.filter((o) => o.status === "applied").length,
       posts: active.filter((o) => o.post_type === "social_post").length,
       freelance: active.filter((o) => o.post_type === "freelance").length,
+      pending: pendingItems.length,
+      interviews: interviews.length,
+      events: events.length,
     };
-  }, [opportunities, minScore, indiaOnly]);
+  }, [opportunities, minScore, indiaOnly, pendingItems, interviews, events]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -163,6 +186,67 @@ export default function App() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Email failed");
       showToast(`Sent ${data.count} matched jobs to ${data.sent_to}!`);
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  };
+
+  const handleRunAutoApply = async () => {
+    setRunningAuto(true);
+    try {
+      const res = await fetch("/api/automation/run", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Automation run failed");
+      showToast(`Evaluated ${data.evaluated} jobs: ${data.pending_review} queued in Pending Review.`);
+      await loadData();
+    } catch (e) {
+      showToast(e.message, "error");
+    } finally {
+      setRunningAuto(false);
+    }
+  };
+
+  const handleResolvePending = async (attemptId, action, confirmationText, confirmationUrl) => {
+    try {
+      const res = await fetch(`/api/automation/pending/${attemptId}/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, confirmation_text: confirmationText, confirmation_url: confirmationUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not resolve pending item");
+      showToast(action === "submitted" ? "Verified submission recorded!" : "Marked as skipped.");
+      await loadData();
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  };
+
+  const handleSaveAutoSettings = async (nextSettings) => {
+    try {
+      const res = await fetch("/api/automation/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nextSettings),
+      });
+      if (!res.ok) throw new Error("Failed to save settings");
+      showToast("Auto-Apply settings saved!");
+      await loadData();
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  };
+
+  const handleCreateInterview = async (ivForm) => {
+    try {
+      const res = await fetch("/api/interviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ivForm),
+      });
+      if (!res.ok) throw new Error("Failed to add interview");
+      showToast("Interview scheduled & logged!");
+      await loadData();
     } catch (e) {
       showToast(e.message, "error");
     }
@@ -318,7 +402,23 @@ export default function App() {
           </div>
         </header>
 
-        {/* Split Master-Detail Workspace: 2 independent scroll panes */}
+        {/* Workspace Content */}
+        {["pending_review", "interviews", "activity", "auto_settings"].includes(activeTab) ? (
+          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">
+            <AutomationCenter
+              mode={activeTab}
+              pendingItems={pendingItems}
+              events={events}
+              interviews={interviews}
+              settings={autoSettings}
+              runningAuto={runningAuto}
+              onRunAutoApply={handleRunAutoApply}
+              onResolvePending={handleResolvePending}
+              onSaveSettings={handleSaveAutoSettings}
+              onCreateInterview={handleCreateInterview}
+            />
+          </div>
+        ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row lg:overflow-hidden">
           {/* Center Column: Independent Scrollable Job List */}
           <section
@@ -424,6 +524,7 @@ export default function App() {
             />
           </section>
         </div>
+        )}
       </div>
 
       <AgentChatDrawer

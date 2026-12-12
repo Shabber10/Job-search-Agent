@@ -97,3 +97,46 @@ def test_chat_endpoint_and_llm_routing():
     data = resp.json()
     assert "reply" in data
     assert "action" in data
+
+
+def test_phase1_eligibility_answers_and_verifier(tmp_path: Path):
+    from app.answer_generator import generate_answer
+    from app.application_eligibility import assess_application_readiness
+    from app.application_verifier import verify_and_mark_applied
+    from app.db import Database
+
+    local_db = Database(db_path=tmp_path / "phase1.db")
+    opp_id, _ = local_db.upsert_opportunity(
+        {
+            "source": "Codegnan LMS",
+            "post_type": "job",
+            "title": "Python Backend Developer",
+            "company_or_client": "AcmeTech",
+            "url": "https://example.com/jobs/acmetech-1",
+            "location": "Hyderabad, Telangana",
+            "salary_raw": "4.5 LPA",
+            "match_score": 85,
+            "eligibility_status": "Eligible (2026 B.Tech CSE)",
+        }
+    )
+    opp = local_db.get_opportunity(opp_id)
+    perms = local_db.get_automation_permissions()
+    readiness = assess_application_readiness(opp, perms)
+    assert readiness["eligible"] is True
+
+    ans = generate_answer("What is your graduation year and CGPA?", opp)
+    assert ans["needs_user_input"] is False
+    assert "2026" in ans["answer"]
+
+    unk = generate_answer("Describe your preferred work culture in 3 words.", opp)
+    assert unk["needs_user_input"] is True
+
+    try:
+        verify_and_mark_applied(local_db, opp_id, "", "")
+        assert False, "Should have raised ValueError without confirmation"
+    except ValueError:
+        pass
+
+    ev = verify_and_mark_applied(local_db, opp_id, "Confirmation #ACME-123")
+    assert ev["ok"] is True
+    assert local_db.get_opportunity(opp_id)["status"] == "applied"

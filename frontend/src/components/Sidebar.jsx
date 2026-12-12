@@ -1,12 +1,16 @@
 import React from "react";
 import {
+  Activity,
   BookmarkCheck,
   Briefcase,
+  Calendar,
   CheckCircle2,
   Filter,
   LogIn,
   Mail,
   MessageSquare,
+  Settings,
+  ShieldAlert,
   Sparkles,
   Wrench,
 } from "lucide-react";
@@ -40,6 +44,10 @@ export function Sidebar({
     { id: "applied", label: "Applied", count: stats.applied, icon: CheckCircle2 },
     { id: "social_post", label: "Hiring Posts", count: stats.posts, icon: MessageSquare },
     { id: "freelance", label: "Freelance Gigs", count: stats.freelance, icon: Wrench },
+    { id: "pending_review", label: "Pending Review", count: stats.pending || 0, icon: ShieldAlert },
+    { id: "interviews", label: "Interviews", count: stats.interviews || 0, icon: Calendar },
+    { id: "activity", label: "Agent Activity", count: stats.events || 0, icon: Activity },
+    { id: "auto_settings", label: "Auto Apply Settings", count: "", icon: Settings },
   ];
 
   return (

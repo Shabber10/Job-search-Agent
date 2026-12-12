@@ -74,7 +74,9 @@ Available tools:
    args: {{"opp_id": <int>, "to_email": "..."}}
 6. "mark_status": User wants to mark an opportunity as "applied" (requires confirmation) or "skipped".
    args: {{"opp_id": <int>, "status": "applied|skipped"}}
-7. "answer_question": General question about Shabber's profile, skills, resume rules, or summary of current opportunities.
+7. "run_auto_apply": User asks to run the Level 2 auto-apply / eligibility pipeline or queue pending reviews.
+   args: {{"limit": 10}}
+8. "answer_question": General question about Shabber's profile, skills, resume rules, or summary of current opportunities.
    args: {{"reply": "..."}}
 
 Current top opportunities in DB:
@@ -261,6 +263,17 @@ Return ONLY valid JSON:
             reply = f"Please confirm marking **#{opp_id} {opp['company_or_client']} — {opp['title']}** as **Applied**."
         else:
             reply = "Specify whether to mark it as `applied` or `skipped`."
+
+    elif tool == "run_auto_apply":
+        from app.application_orchestrator import run_application_pipeline
+        res = await run_application_pipeline(db, limit=int(args.get("limit") or 10))
+        action_data["refresh_opportunities"] = True
+        reply = (
+            f"Automation Run #{res['run_id']} ({res['mode']}) complete:\n"
+            f"- Evaluated: **{res['evaluated']}**\n"
+            f"- Queued in Pending Review: **{res['pending_review']}**\n"
+            f"- Skipped (duplicate/ineligible): **{res['skipped']}**"
+        )
 
     else:
         reply = str(args.get("reply") or (

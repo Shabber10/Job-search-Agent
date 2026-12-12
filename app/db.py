@@ -152,6 +152,88 @@ class Database:
                     status TEXT NOT NULL DEFAULT 'pending',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS application_runs (
+                    id {pk_def},
+                    mode TEXT NOT NULL DEFAULT 'level2',
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    evaluated_count INTEGER NOT NULL DEFAULT 0,
+                    submitted_count INTEGER NOT NULL DEFAULT 0,
+                    pending_count INTEGER NOT NULL DEFAULT 0,
+                    skipped_count INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'running'
+                );
+
+                CREATE TABLE IF NOT EXISTS application_attempts (
+                    id {pk_def},
+                    run_id INTEGER,
+                    opportunity_id INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending_review',
+                    reason TEXT NOT NULL DEFAULT '',
+                    resume_pdf_path TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS application_answers (
+                    id {pk_def},
+                    opportunity_id INTEGER NOT NULL,
+                    question TEXT NOT NULL,
+                    answer TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL DEFAULT 'verified_profile',
+                    approved INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS application_evidence (
+                    id {pk_def},
+                    attempt_id INTEGER,
+                    opportunity_id INTEGER NOT NULL,
+                    confirmation_text TEXT NOT NULL DEFAULT '',
+                    confirmation_url TEXT NOT NULL DEFAULT '',
+                    submitted_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS automation_permissions (
+                    id {pk_def},
+                    automation_level TEXT NOT NULL DEFAULT 'level2',
+                    daily_limit INTEGER NOT NULL DEFAULT 0,
+                    ask_before_email INTEGER NOT NULL DEFAULT 1,
+                    include_freelance INTEGER NOT NULL DEFAULT 1,
+                    allowed_sources TEXT NOT NULL DEFAULT '["Company Portals","Naukri","Internshala","LinkedIn","Public Boards"]',
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS followup_tasks (
+                    id {pk_def},
+                    opportunity_id INTEGER NOT NULL,
+                    due_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'scheduled',
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS interviews (
+                    id {pk_def},
+                    opportunity_id INTEGER,
+                    company TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    scheduled_at TEXT NOT NULL DEFAULT '',
+                    round_name TEXT NOT NULL DEFAULT 'Technical Round 1',
+                    prep_notes TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'scheduled',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS application_events (
+                    id {pk_def},
+                    opportunity_id INTEGER,
+                    event_type TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    meta_json TEXT NOT NULL DEFAULT '{{}}',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             if not self.use_postgres:
@@ -422,3 +504,169 @@ class Database:
     def resolve_pending_action(self, action_id: int, status: str) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE pending_actions SET status = ? WHERE id = ?", (status, action_id))
+
+    def get_automation_permissions(self) -> dict[str, Any]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM automation_permissions ORDER BY id ASC LIMIT 1").fetchone()
+            if not row:
+                default_sources = json.dumps(["Company Portals", "Naukri", "Internshala", "LinkedIn", "Public Boards"])
+                conn.execute(
+                    """
+                    INSERT INTO automation_permissions (
+                        automation_level, daily_limit, ask_before_email, include_freelance, allowed_sources, updated_at
+                    ) VALUES ('level2', 0, 1, 1, ?, ?)
+                    """,
+                    (default_sources, _utc_now()),
+                )
+                row = conn.execute("SELECT * FROM automation_permissions ORDER BY id ASC LIMIT 1").fetchone()
+        d = dict(row)
+        d["ask_before_email"] = bool(d.get("ask_before_email", 1))
+        d["include_freelance"] = bool(d.get("include_freelance", 1))
+        try:
+            d["allowed_sources"] = json.loads(d.get("allowed_sources") or "[]")
+        except json.JSONDecodeError:
+            d["allowed_sources"] = []
+        return d
+
+    def update_automation_permissions(self, data: dict[str, Any]) -> dict[str, Any]:
+        current = self.get_automation_permissions()
+        level = data.get("automation_level", current["automation_level"])
+        daily_limit = int(data.get("daily_limit", current["daily_limit"]))
+        ask_email = 1 if data.get("ask_before_email", current["ask_before_email"]) else 0
+        inc_freelance = 1 if data.get("include_freelance", current["include_freelance"]) else 0
+        sources = json.dumps(data.get("allowed_sources", current["allowed_sources"]))
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE automation_permissions
+                SET automation_level = ?, daily_limit = ?, ask_before_email = ?, include_freelance = ?, allowed_sources = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (level, daily_limit, ask_email, inc_freelance, sources, _utc_now(), current["id"]),
+            )
+        return self.get_automation_permissions()
+
+    def log_application_event(self, event_type: str, message: str, opp_id: int | None = None, meta: dict[str, Any] | None = None) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO application_events (opportunity_id, event_type, message, meta_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (opp_id, event_type, message, json.dumps(meta or {}), _utc_now()),
+            )
+
+    def list_application_events(self, limit: int = 60) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM application_events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["meta"] = json.loads(d.pop("meta_json", "{}") or "{}")
+            except json.JSONDecodeError:
+                d["meta"] = {}
+            out.append(d)
+        return out
+
+    def start_application_run(self, mode: str = "level2") -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO application_runs (mode, started_at, status) VALUES (?, ?, 'running')",
+                (mode, _utc_now()),
+            )
+            return int(cur.lastrowid)
+
+    def finish_application_run(self, run_id: int, evaluated: int, submitted: int, pending: int, skipped: int) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE application_runs
+                SET finished_at = ?, evaluated_count = ?, submitted_count = ?, pending_count = ?, skipped_count = ?, status = 'completed'
+                WHERE id = ?
+                """,
+                (_utc_now(), evaluated, submitted, pending, skipped, run_id),
+            )
+
+    def create_application_attempt(self, run_id: int | None, opp_id: int, status: str, reason: str, pdf_path: str = "") -> int:
+        now = _utc_now()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO application_attempts (run_id, opportunity_id, status, reason, resume_pdf_path, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (run_id, opp_id, status, reason, pdf_path, now, now),
+            )
+            return int(cur.lastrowid)
+
+    def list_pending_attempts(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT att.*, o.title, o.company_or_client, o.source, o.url, o.location, o.match_score, o.salary_label
+                FROM application_attempts att
+                JOIN opportunities o ON o.id = att.opportunity_id
+                WHERE att.status = 'pending_review'
+                ORDER BY att.id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def resolve_application_attempt(self, attempt_id: int, status: str, reason: str = "") -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM application_attempts WHERE id = ?", (attempt_id,)).fetchone()
+            if not row:
+                return None
+            conn.execute(
+                "UPDATE application_attempts SET status = ?, reason = ?, updated_at = ? WHERE id = ?",
+                (status, reason or row["reason"], _utc_now(), attempt_id),
+            )
+        return dict(row)
+
+    def record_application_evidence(self, attempt_id: int | None, opp_id: int, confirmation_text: str, confirmation_url: str = "") -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO application_evidence (attempt_id, opportunity_id, confirmation_text, confirmation_url, submitted_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (attempt_id, opp_id, confirmation_text, confirmation_url, _utc_now()),
+            )
+            return int(cur.lastrowid)
+
+    def list_application_history(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT o.id AS opportunity_id, o.company_or_client, o.title, o.source, o.url, o.status,
+                       a.resume_pdf_path, a.applied_at, e.confirmation_text, e.confirmation_url, e.submitted_at
+                FROM opportunities o
+                LEFT JOIN applications a ON o.id = a.opportunity_id
+                LEFT JOIN application_evidence e ON o.id = e.opportunity_id
+                WHERE o.status = 'applied'
+                ORDER BY COALESCE(e.submitted_at, a.applied_at, o.created_at) DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_application_answer(self, opp_id: int, question: str, answer: str, approved: bool = False) -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO application_answers (opportunity_id, question, answer, source, approved, created_at) VALUES (?, ?, ?, 'verified_profile', ?, ?)",
+                (opp_id, question, answer, 1 if approved else 0, _utc_now()),
+            )
+            return int(cur.lastrowid)
+
+    def list_interviews(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM interviews ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def create_interview(self, company: str, role: str, scheduled_at: str = "", round_name: str = "Technical Round 1", prep_notes: str = "", opp_id: int | None = None) -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO interviews (opportunity_id, company, role, scheduled_at, round_name, prep_notes, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?)",
+                (opp_id, company, role, scheduled_at, round_name, prep_notes, _utc_now()),
+            )
+            return int(cur.lastrowid)

@@ -13,6 +13,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app.answer_generator import generate_answer
+from app.application_orchestrator import run_application_pipeline
+from app.application_verifier import verify_and_mark_applied
 from app.applier import launch_guided_apply
 from app.chat_agent import confirm_pending_action, handle_chat_message
 from app.config import settings
@@ -65,6 +68,34 @@ class ChatMessageRequest(BaseModel):
 
 class ConfirmActionRequest(BaseModel):
     approve: bool = True
+
+
+class AutomationSettingsRequest(BaseModel):
+    automation_level: str = "level2"
+    daily_limit: int = 0
+    ask_before_email: bool = True
+    include_freelance: bool = True
+    allowed_sources: list[str] = ["Company Portals", "Naukri", "Internshala", "LinkedIn", "Public Boards"]
+
+
+class ResolveAttemptRequest(BaseModel):
+    action: str = "submitted"  # "submitted" or "skipped"
+    confirmation_text: str = ""
+    confirmation_url: str = ""
+
+
+class InterviewCreateRequest(BaseModel):
+    opportunity_id: int | None = None
+    company: str
+    role: str
+    scheduled_at: str = ""
+    round_name: str = "Technical Round 1"
+    prep_notes: str = ""
+
+
+class AnswerQuestionRequest(BaseModel):
+    opportunity_id: int | None = None
+    question: str
 
 
 async def run_discovery_pipeline(
@@ -381,6 +412,87 @@ async def post_chat(req: ChatMessageRequest) -> dict[str, Any]:
 @app.post("/api/chat/confirm/{action_id}")
 def post_chat_confirm(action_id: int, req: ConfirmActionRequest) -> dict[str, Any]:
     return confirm_pending_action(db, action_id, req.approve)
+
+
+@app.get("/api/automation/settings")
+def get_automation_settings() -> dict[str, Any]:
+    return db.get_automation_permissions()
+
+
+@app.put("/api/automation/settings")
+def put_automation_settings(req: AutomationSettingsRequest) -> dict[str, Any]:
+    updated = db.update_automation_permissions(req.model_dump())
+    db.log_application_event("settings_updated", f"Updated automation level={updated['automation_level']}, daily_limit={updated['daily_limit'] or 'unlimited'}.")
+    return updated
+
+
+@app.post("/api/automation/run")
+async def trigger_automation_run(limit: int = 10) -> dict[str, Any]:
+    return await run_application_pipeline(db, limit=limit)
+
+
+@app.get("/api/automation/pending")
+def get_pending_reviews() -> dict[str, Any]:
+    return {"items": db.list_pending_attempts()}
+
+
+@app.post("/api/automation/pending/{attempt_id}/resolve")
+def resolve_pending_review(attempt_id: int, req: ResolveAttemptRequest) -> dict[str, Any]:
+    att = db.resolve_application_attempt(attempt_id, req.action, req.confirmation_text)
+    if not att:
+        raise HTTPException(status_code=404, detail="Pending attempt not found.")
+    if req.action == "submitted":
+        try:
+            return verify_and_mark_applied(
+                db,
+                opp_id=int(att["opportunity_id"]),
+                confirmation_text=req.confirmation_text,
+                confirmation_url=req.confirmation_url,
+                attempt_id=attempt_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    db.update_status(int(att["opportunity_id"]), "skipped")
+    db.log_application_event("attempt_skipped", f"Skipped attempt #{attempt_id}", opp_id=int(att["opportunity_id"]))
+    return {"ok": True, "status": "skipped"}
+
+
+@app.get("/api/automation/history")
+def get_application_history() -> dict[str, Any]:
+    return {"items": db.list_application_history()}
+
+
+@app.get("/api/automation/events")
+def get_automation_events() -> dict[str, Any]:
+    return {"items": db.list_application_events()}
+
+
+@app.post("/api/automation/answer")
+def post_answer_question(req: AnswerQuestionRequest) -> dict[str, Any]:
+    opp = db.get_opportunity(req.opportunity_id) if req.opportunity_id else None
+    res = generate_answer(req.question, opp)
+    if req.opportunity_id and not res["needs_user_input"]:
+        db.save_application_answer(req.opportunity_id, req.question, res["answer"], approved=True)
+    return res
+
+
+@app.get("/api/interviews")
+def get_interviews() -> dict[str, Any]:
+    return {"items": db.list_interviews()}
+
+
+@app.post("/api/interviews")
+def post_interview(req: InterviewCreateRequest) -> dict[str, Any]:
+    iid = db.create_interview(
+        company=req.company,
+        role=req.role,
+        scheduled_at=req.scheduled_at,
+        round_name=req.round_name,
+        prep_notes=req.prep_notes,
+        opp_id=req.opportunity_id,
+    )
+    db.log_application_event("interview_scheduled", f"Scheduled {req.round_name} with {req.company} ({req.role}).", opp_id=req.opportunity_id)
+    return {"id": iid, "status": "scheduled"}
 
 
 frontend_dist = settings.base_dir / "frontend" / "dist"
