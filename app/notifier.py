@@ -91,7 +91,7 @@ def send_jobs_digest_email(
     msg.attach(MIMEText("\n".join(plain_lines), "plain", "utf-8"))
     msg.attach(MIMEText(html_body, "html", "utf-8"))
 
-    with smtplib.SMTP(settings.mail_server, settings.mail_port, timeout=20) as server:
+    with smtplib.SMTP(settings.mail_server, settings.mail_port, timeout=8) as server:
         if settings.mail_use_tls:
             server.starttls()
         server.login(settings.mail_username, settings.mail_password)
@@ -125,7 +125,7 @@ def send_recruiter_application_email(
         part.add_header("Content-Disposition", "attachment", filename=pdf.name)
         msg.attach(part)
 
-    with smtplib.SMTP(settings.mail_server, settings.mail_port, timeout=20) as server:
+    with smtplib.SMTP(settings.mail_server, settings.mail_port, timeout=8) as server:
         if settings.mail_use_tls:
             server.starttls()
         server.login(settings.mail_username, settings.mail_password)
@@ -150,7 +150,7 @@ def send_password_reset_email(to_email: str, otp_code: str) -> dict[str, Any]:
     msg["From"] = sender
     msg["To"] = to_email
 
-    with smtplib.SMTP(settings.mail_server, settings.mail_port, timeout=20) as server:
+    with smtplib.SMTP(settings.mail_server, settings.mail_port, timeout=8) as server:
         if settings.mail_use_tls:
             server.starttls()
         server.login(settings.mail_username, settings.mail_password)

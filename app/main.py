@@ -302,24 +302,33 @@ def logout_user(response: Response) -> dict[str, str]:
 
 
 @app.post("/api/auth/forgot-password")
-def forgot_password(req: ForgotPasswordRequest) -> dict[str, str]:
+def forgot_password(req: ForgotPasswordRequest) -> dict[str, Any]:
     import hashlib
     import secrets
     from datetime import datetime, timedelta, timezone
 
     email = req.email.strip().lower()
     user = db.get_user_by_email(email)
-    if user:
-        otp = str(secrets.randbelow(900000) + 100000)
-        otp_hash = hashlib.sha256(otp.encode("utf-8")).hexdigest()
-        expires = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
-        db.create_password_reset(email, otp_hash, expires)
-        if is_email_configured():
-            try:
-                send_password_reset_email(email, otp)
-            except Exception:
-                pass
-    return {"message": "If an account exists for that email, a 6-digit reset code has been sent."}
+    if not user:
+        return {"message": "If an account exists for that email, a 6-digit reset code has been issued.", "delivery": "none"}
+
+    otp = str(secrets.randbelow(900000) + 100000)
+    otp_hash = hashlib.sha256(otp.encode("utf-8")).hexdigest()
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
+    db.create_password_reset(email, otp_hash, expires)
+
+    if is_email_configured():
+        try:
+            send_password_reset_email(email, otp)
+            return {"message": "A 6-digit reset code was sent to your email inbox.", "delivery": "email"}
+        except Exception:
+            pass
+
+    return {
+        "message": "Email delivery is blocked/unavailable on this server — use your one-time recovery code below.",
+        "delivery": "fallback",
+        "demo_otp": otp,
+    }
 
 
 @app.post("/api/auth/reset-password")

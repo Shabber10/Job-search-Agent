@@ -85,47 +85,54 @@ export function Sidebar({
         />
       )}
       <aside
-        className={`thin-scroll flex flex-col justify-between bg-slate-900 text-slate-100 ${
+        className={`thin-scroll flex flex-col justify-between bg-[#0b1120] text-slate-100 border-r border-slate-800/80 ${
           mobileOpen
             ? "fixed inset-y-0 left-0 z-50 w-72 overflow-y-auto shadow-2xl"
             : "hidden"
-        } lg:static lg:flex lg:h-screen lg:w-56 lg:shrink-0 lg:overflow-y-auto`}
+        } lg:static lg:flex lg:h-screen lg:w-60 lg:shrink-0 lg:overflow-y-auto`}
       >
-      <div className="space-y-6 p-4">
-        {/* Candidate Brand Header */}
-        <div className="rounded-xl border border-slate-800 bg-slate-800/70 p-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">
-                {initials}
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-sm font-bold text-white">{displayName}</span>
-                  {isAdmin && (
-                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300 border border-amber-400/30">
-                      Admin
-                    </span>
-                  )}
-                </div>
-                <div className="truncate text-[11px] text-slate-400">{subtitle}</div>
-              </div>
+      <div className="space-y-5 p-4">
+        {/* Brand + Candidate Card */}
+        <div className="flex items-center justify-between px-1">
+          <div className="flex items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-blue-600 shadow-sm">
+              <Briefcase className="h-3.5 w-3.5 text-white" />
             </div>
-            {mobileOpen && (
-              <button
-                type="button"
-                onClick={onCloseMobile}
-                aria-label="Close navigation"
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-700 hover:text-white lg:hidden"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
+            <span className="font-display text-sm font-bold tracking-tight text-white">CareerPilot AI</span>
           </div>
-          <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
-            <span className="rounded bg-slate-900/90 px-2 py-0.5 text-slate-300">₹{minAnyLpa}+ LPA</span>
-            <span className="rounded bg-slate-900/90 px-2 py-0.5 text-slate-300">₹200–500+/hr</span>
-            <span className="rounded bg-slate-900/90 px-2 py-0.5 text-blue-300">
+          {mobileOpen && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Close navigation"
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5 shadow-inner">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-blue-600 text-sm font-bold text-white shadow-md shadow-indigo-600/20">
+              {initials}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-sm font-bold text-white">{displayName}</span>
+                {isAdmin && (
+                  <span className="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300 border border-amber-400/30">
+                    Admin
+                  </span>
+                )}
+              </div>
+              <div className="truncate text-[11px] text-slate-400">{subtitle}</div>
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] font-medium">
+            <span className="rounded-md bg-white/5 border border-white/10 px-2 py-0.5 text-slate-300">₹{minAnyLpa}+ LPA</span>
+            <span className="rounded-md bg-white/5 border border-white/10 px-2 py-0.5 text-slate-300">₹200–500+/hr</span>
+            <span className="rounded-md bg-indigo-500/15 border border-indigo-400/20 px-2 py-0.5 text-indigo-300">
               {health?.llm_configured ? health.llm_provider : "rule-based"}
             </span>
           </div>
@@ -146,23 +153,25 @@ export function Sidebar({
                   onSelectTab(item.id);
                   onCloseMobile?.();
                 }}
-                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition-all cursor-pointer ${
                   active
-                    ? "bg-blue-600 text-white"
-                    : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                    ? "bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-600/20"
+                    : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
                 }`}
               >
-                <span className="flex items-center gap-2">
-                  <Icon className="h-4 w-4" />
+                <span className="flex items-center gap-2.5">
+                  <Icon className="h-4 w-4 shrink-0" />
                   {item.label}
                 </span>
-                <span
-                  className={`rounded-md px-1.5 py-0.5 text-[11px] tabular-nums ${
-                    active ? "bg-blue-700 text-white" : "bg-slate-800 text-slate-400"
-                  }`}
-                >
-                  {item.count}
-                </span>
+                {item.count !== "" && (
+                  <span
+                    className={`rounded-lg px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                      active ? "bg-white/20 text-white" : "bg-white/[0.06] text-slate-400"
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                )}
               </button>
             );
           })}

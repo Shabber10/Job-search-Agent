@@ -435,7 +435,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen w-full flex-col bg-slate-100 text-slate-900 lg:h-screen lg:flex-row lg:overflow-hidden">
+    <div className="flex min-h-screen w-full flex-col bg-slate-50 text-slate-900 lg:h-screen lg:flex-row lg:overflow-hidden">
       {/* Left Navigation & Filters Sidebar */}
       <div className="lg:h-screen lg:shrink-0">
         <Sidebar
@@ -462,7 +462,7 @@ export default function App() {
       {/* Center Master List + Right Detail Inspector */}
       <div className="flex min-w-0 flex-1 flex-col lg:h-screen lg:overflow-hidden">
         {/* Top Search & Scan Bar */}
-        <header className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-4 sm:py-3">
+        <header className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/80 bg-white/95 backdrop-blur-md px-3 py-2.5 sm:px-5 sm:py-3">
           <button
             type="button"
             onClick={() => setMobileSidebarOpen(true)}
@@ -539,13 +539,13 @@ export default function App() {
                   .map((w) => w[0]?.toUpperCase() || "")
                   .join("");
                 return (
-                  <button
+                    <button
                     key={opp.id}
                     onClick={() => setSelectedId(opp.id)}
-                    className={`w-full rounded-xl border p-3.5 text-left transition-colors ${
+                    className={`w-full rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
                       isSelected
-                        ? "border-blue-600 bg-blue-50/70 ring-1 ring-blue-600"
-                        : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                        ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600 shadow-sm"
+                        : "border-slate-200/90 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
