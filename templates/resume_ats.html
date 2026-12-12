@@ -138,7 +138,16 @@
   </section>
 
   <section>
-    <h2>INTERNSHIP</h2>
+    <h2>Technical Skills</h2>
+    <div class="skills-list">
+      {% for label, items in skill_rows %}
+      <p><strong>{{ label }}:</strong> {{ items }}</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section>
+    <h2>Internship Experience</h2>
     <div class="item">
       <div class="row-between">
         <span class="item-title">{{ internship.company }} – {{ internship.role }} | {{ internship.location }}</span>
@@ -153,7 +162,7 @@
   </section>
 
   <section>
-    <h2>PROJECTS</h2>
+    <h2>Projects</h2>
     {% for proj in projects %}
     <div class="item">
       <div class="row-between">
@@ -177,19 +186,13 @@
   </section>
 
   <section>
-    <h2>Technical Skills</h2>
-    <div class="skills-list">
-      {% for label, items in skill_rows %}
-      <p><strong>{{ label }}:</strong> {{ items }}</p>
-      {% endfor %}
-    </div>
+    <h2>Certifications</h2>
+    <p class="cert-line">{{ certifications }} &nbsp;|&nbsp; <strong>Verified Badges:</strong> {{ credly }}</p>
   </section>
 
   <section>
-    <h2>Certifications &amp; Achievements</h2>
-    <p class="cert-line"><strong>Certifications:</strong> {{ certifications }}</p>
-    <p class="cert-line"><strong>Verified Badges:</strong> {{ credly }} &nbsp;|&nbsp; <strong>Portfolio:</strong> {{ portfolio }}</p>
-    <p class="cert-line"><strong>Achievements:</strong> {{ achievements }}</p>
+    <h2>Achievements</h2>
+    <p class="cert-line">{{ achievements }} &nbsp;|&nbsp; <strong>Portfolio:</strong> {{ portfolio }}</p>
   </section>
 </body>
 </html>
