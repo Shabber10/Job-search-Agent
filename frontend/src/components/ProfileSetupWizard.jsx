@@ -74,8 +74,8 @@ export default function ProfileSetupWizard({ initialProfile, onSaved, onCancel }
         body: JSON.stringify({ username: ghUser.trim() }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        setMsg(data.detail || "GitHub import failed.");
+      if (!res.ok || data.ok === false) {
+        setMsg(data.error || data.detail || "GitHub import failed.");
         return;
       }
       setProfile((p) => ({

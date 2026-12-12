@@ -25,7 +25,10 @@ async def import_github_profile(username: str) -> dict[str, Any]:
         return {"ok": False, "error": "Enter a valid GitHub username."}
 
     pat = os.getenv("GITHUB_PAT", "").strip()
-    headers = {"Accept": "application/vnd.github+json"}
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "CareerPilot-AI-JobPortal",
+    }
     if pat:
         headers["Authorization"] = f"Bearer {pat}"
 
