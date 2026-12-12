@@ -70,7 +70,7 @@ CANDIDATE_FACTS = {
             "date": "July 2026",
             "stack": "Python, JavaScript, Gemini API, Market-Data APIs",
             "url": "https://github.com/Shabber10/StockSence_India",
-            "demo": "",
+            "demo": "https://stocksence-india-shabber.onrender.com",
             "tags": ["python", "ai", "genai", "gemini", "fullstack", "api"],
             "bullets": [
                 "Streamlined real-time stock analytics across 2,360+ NSE-listed companies featuring live market quotes, financial news feeds, corporate announcement tracking, interactive price charts, and responsive watchlists for investors.",
@@ -84,7 +84,7 @@ CANDIDATE_FACTS = {
             "date": "May 2026 – July 2026",
             "stack": "Node.js, Express.js, JavaScript, Tesseract.js, Edge Neural TTS, SSML, Web Audio API",
             "url": "https://github.com/Shabber10/voiceweaver-v2",
-            "demo": "",
+            "demo": "https://voiceweaver-v2-shabber.onrender.com",
             "tags": ["node", "express", "javascript", "ai", "tts", "ocr", "fullstack"],
             "bullets": [
                 "Crafted a multilingual voice-processing web application combining Microsoft Edge Neural TTS, SSML pitch control, dynamic speed tuning, and real-time voice speaker switching across multiple distinct regional voice accents.",
