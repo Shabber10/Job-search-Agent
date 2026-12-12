@@ -84,8 +84,9 @@ def _select_certifications(opp: dict[str, Any]) -> str:
 
 
 def _order_skill_rows(opp: dict[str, Any], skills: dict[str, str]) -> list[tuple[str, str]]:
-    """Order skill categories by target role track (AI/ML vs. Python Backend vs. Full Stack)."""
+    """Order skill categories by role track and merge sparse 1-2 item categories (e.g. Databases into Backend)."""
     jd = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
+    work = dict(skills)
     labels = {
         "languages": "Programming Languages",
         "frontend": "Frontend",
@@ -94,6 +95,12 @@ def _order_skill_rows(opp: dict[str, Any], skills: dict[str, str]) -> list[tuple
         "ai_automation": "AI & Automation",
         "tools": "Tools & Platforms",
     }
+    db_items = [x.strip() for x in (work.get("databases") or "").split(",") if x.strip()]
+    if 0 < len(db_items) <= 2 and work.get("backend"):
+        work["backend"] = f"{work['backend']}, {', '.join(db_items)}"
+        work["databases"] = ""
+        labels["backend"] = "Backend & Databases"
+
     if re.search(r"\b(ai|genai|llm|rag|ml|forward deployed|artificial intelligence|machine learning)\b", jd):
         order = ["ai_automation", "languages", "backend", "databases", "frontend", "tools"]
     elif re.search(r"\b(python|backend|django|flask|fastapi|analyst)\b", jd) and not re.search(
@@ -102,7 +109,7 @@ def _order_skill_rows(opp: dict[str, Any], skills: dict[str, str]) -> list[tuple
         order = ["languages", "backend", "databases", "ai_automation", "tools", "frontend"]
     else:
         order = ["languages", "frontend", "backend", "databases", "ai_automation", "tools"]
-    return [(labels[k], skills[k]) for k in order if skills.get(k)]
+    return [(labels[k], work[k]) for k in order if work.get(k)]
 
 
 def _default_tailoring(opp: dict[str, Any]) -> dict[str, Any]:
@@ -476,18 +483,45 @@ async def generate_tailored_pdf(opp: dict[str, Any]) -> dict[str, str]:
                 }
             }
         }""", fallback_groups)
-        # Progressive 3-stage 1-page A4 auto-fit guard (zero tolerance for page 2 spillover)
+        # Incremental 4-stage 1-page A4 auto-fit guard (keep all 3 projects & 1-2 lines bottom margin)
         scroll_h = await page.evaluate("document.documentElement.scrollHeight")
         if scroll_h > 995:
             await page.add_style_tag(content="header{margin-bottom:5px;} h2{margin-bottom:2.5px;} section{margin-bottom:4px;} .item{margin-bottom:2.5px;} .edu-item{margin-bottom:1.5px;}")
             scroll_h = await page.evaluate("document.documentElement.scrollHeight")
         if scroll_h > 1020:
-            await page.add_style_tag(content="body{font-size:9.2pt;line-height:1.19;} li{font-size:9.0pt;} .objective{font-size:9.2pt;} .skills-list p{font-size:9.1pt;}")
+            await page.evaluate("""() => {
+                const c = document.getElementById('sec-certs');
+                const a = document.getElementById('sec-ach');
+                if (c && a) {
+                    c.querySelector('h2').textContent = 'Certifications & Achievements';
+                    const p1 = c.querySelector('p');
+                    const p2 = a.querySelector('p');
+                    if (p1 && p2) {
+                        p1.innerHTML = '<strong>Certifications:</strong> ' + p1.innerHTML;
+                        p2.innerHTML = '<strong>Achievements:</strong> ' + p2.innerHTML;
+                        c.appendChild(p2);
+                    }
+                    a.remove();
+                }
+            }""")
+            await page.add_style_tag(content="body{font-size:9.3pt;line-height:1.21;} li{font-size:9.1pt;} .objective{font-size:9.3pt;} .skills-list p{font-size:9.2pt;}")
             scroll_h = await page.evaluate("document.documentElement.scrollHeight")
         if scroll_h > 1035:
             await page.evaluate("""() => {
-                const projItems = document.querySelectorAll('section h2');
-                for (const h2 of projItems) {
+                for (const h2 of document.querySelectorAll('section h2')) {
+                    if (h2.textContent.trim().toLowerCase() === 'projects') {
+                        const items = h2.parentElement.querySelectorAll('.item');
+                        if (items.length >= 3) {
+                            const lis = items[items.length - 1].querySelectorAll('li');
+                            if (lis.length > 2) lis[lis.length - 1].remove();
+                        }
+                    }
+                }
+            }""")
+            scroll_h = await page.evaluate("document.documentElement.scrollHeight")
+        if scroll_h > 1045:
+            await page.evaluate("""() => {
+                for (const h2 of document.querySelectorAll('section h2')) {
                     if (h2.textContent.trim().toLowerCase() === 'projects') {
                         const items = h2.parentElement.querySelectorAll('.item');
                         if (items.length > 2) items[items.length - 1].remove();
