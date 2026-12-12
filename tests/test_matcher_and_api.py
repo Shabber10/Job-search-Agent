@@ -140,3 +140,31 @@ def test_phase1_eligibility_answers_and_verifier(tmp_path: Path):
     ev = verify_and_mark_applied(local_db, opp_id, "Confirmation #ACME-123")
     assert ev["ok"] is True
     assert local_db.get_opportunity(opp_id)["status"] == "applied"
+
+
+def test_followup_and_interview_prep(tmp_path: Path):
+    from app.db import Database
+    from app.followup_manager import draft_followup_message, list_followups, schedule_followup
+    from app.interview_manager import generate_interview_prep
+
+    local_db = Database(db_path=tmp_path / "phase45.db")
+    opp_id, _ = local_db.upsert_opportunity(
+        {
+            "source": "Codegnan LMS",
+            "post_type": "job",
+            "title": "Full Stack Developer",
+            "company_or_client": "BetaLabs",
+            "url": "https://example.com/jobs/betalabs",
+            "match_score": 88,
+        }
+    )
+    fid = schedule_followup(local_db, opp_id, days_ahead=5)
+    assert fid > 0
+    assert len(list_followups(local_db)) == 1
+    draft = draft_followup_message(local_db.get_opportunity(opp_id))
+    assert "BetaLabs" in draft["body"]
+
+    iv_id = local_db.create_interview("BetaLabs", "Full Stack Developer", "15 Dec, 11:00 AM", opp_id=opp_id)
+    prep = asyncio.run(generate_interview_prep(local_db, iv_id))
+    assert prep["ok"] is True
+    assert len(prep["prep_notes"]) > 30

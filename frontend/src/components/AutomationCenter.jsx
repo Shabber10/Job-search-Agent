@@ -14,6 +14,7 @@ export function AutomationCenter({
   onResolvePending,
   onSaveSettings,
   onCreateInterview,
+  onGenerateInterviewPrep,
 }) {
   const [confirmTextMap, setConfirmTextMap] = useState({});
   const [localSettings, setLocalSettings] = useState(
@@ -181,16 +182,29 @@ export function AutomationCenter({
         <div className="space-y-2.5">
           {interviews.map((iv) => (
             <div key={iv.id} className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-sm font-bold text-slate-900">
                   {iv.company} &mdash; {iv.role}
                 </div>
-                <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
-                  {iv.round_name}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+                    {iv.round_name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onGenerateInterviewPrep?.(iv.id)}
+                    className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                  >
+                    Generate AI Prep
+                  </button>
+                </div>
               </div>
               {iv.scheduled_at && <div className="mt-1 text-xs text-slate-500">Scheduled: {iv.scheduled_at}</div>}
-              {iv.prep_notes && <div className="mt-2 text-xs text-slate-700">{iv.prep_notes}</div>}
+              {iv.prep_notes && (
+                <div className="mt-2 whitespace-pre-line rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
+                  {iv.prep_notes}
+                </div>
+              )}
             </div>
           ))}
         </div>

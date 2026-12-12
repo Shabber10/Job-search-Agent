@@ -17,7 +17,10 @@ from app.answer_generator import generate_answer
 from app.application_orchestrator import run_application_pipeline
 from app.application_verifier import verify_and_mark_applied
 from app.applier import launch_guided_apply
+from app.browser_apply_engine import prepare_browser_application
 from app.chat_agent import confirm_pending_action, handle_chat_message
+from app.followup_manager import draft_followup_message, list_followups, schedule_followup
+from app.interview_manager import generate_interview_prep
 from app.config import settings
 from app.db import Database
 from app.job_details import extract_full_job_details
@@ -443,13 +446,15 @@ def resolve_pending_review(attempt_id: int, req: ResolveAttemptRequest) -> dict[
         raise HTTPException(status_code=404, detail="Pending attempt not found.")
     if req.action == "submitted":
         try:
-            return verify_and_mark_applied(
+            res = verify_and_mark_applied(
                 db,
                 opp_id=int(att["opportunity_id"]),
                 confirmation_text=req.confirmation_text,
                 confirmation_url=req.confirmation_url,
                 attempt_id=attempt_id,
             )
+            schedule_followup(db, int(att["opportunity_id"]), days_ahead=5)
+            return res
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
     db.update_status(int(att["opportunity_id"]), "skipped")
@@ -493,6 +498,38 @@ def post_interview(req: InterviewCreateRequest) -> dict[str, Any]:
     )
     db.log_application_event("interview_scheduled", f"Scheduled {req.round_name} with {req.company} ({req.role}).", opp_id=req.opportunity_id)
     return {"id": iid, "status": "scheduled"}
+
+
+@app.post("/api/interviews/{interview_id}/prep")
+async def post_interview_prep(interview_id: int) -> dict[str, Any]:
+    return await generate_interview_prep(db, interview_id)
+
+
+@app.post("/api/automation/parse-form/{opp_id}")
+async def post_parse_form(opp_id: int) -> dict[str, Any]:
+    opp = db.get_opportunity(opp_id)
+    if not opp:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+    return await prepare_browser_application(db, opp)
+
+
+@app.get("/api/followups")
+def get_followups() -> dict[str, Any]:
+    return {"items": list_followups(db)}
+
+
+@app.post("/api/followups/{opp_id}")
+def post_schedule_followup(opp_id: int, days_ahead: int = 5) -> dict[str, Any]:
+    fid = schedule_followup(db, opp_id, days_ahead=days_ahead)
+    return {"id": fid, "status": "scheduled"}
+
+
+@app.get("/api/followups/draft/{opp_id}")
+def get_followup_draft(opp_id: int) -> dict[str, str]:
+    opp = db.get_opportunity(opp_id)
+    if not opp:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+    return draft_followup_message(opp)
 
 
 frontend_dist = settings.base_dir / "frontend" / "dist"

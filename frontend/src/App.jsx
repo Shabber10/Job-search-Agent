@@ -252,6 +252,17 @@ export default function App() {
     }
   };
 
+  const handleGenerateInterviewPrep = async (interviewId) => {
+    try {
+      const res = await fetch(`/api/interviews/${interviewId}/prep`, { method: "POST" });
+      if (!res.ok) throw new Error("Failed to generate interview prep");
+      showToast("Interview prep notes generated!");
+      await loadData();
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  };
+
   const handlePrepare = async (opp) => {
     setPreparing(true);
     try {
@@ -416,6 +427,7 @@ export default function App() {
               onResolvePending={handleResolvePending}
               onSaveSettings={handleSaveAutoSettings}
               onCreateInterview={handleCreateInterview}
+              onGenerateInterviewPrep={handleGenerateInterviewPrep}
             />
           </div>
         ) : (
