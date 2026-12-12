@@ -37,7 +37,10 @@ async def import_github_profile(username: str) -> dict[str, Any]:
         if u_resp.status_code == 403 and not pat:
             # Fallback to public GitHub profile HTML when shared cloud IP hits unauthenticated API rate limit
             from bs4 import BeautifulSoup
-            html_u = await client.get(f"https://github.com/{clean_user}?tab=repositories")
+            html_u = await client.get(
+                f"https://github.com/{clean_user}?tab=repositories",
+                headers={"Accept": "text/html,application/xhtml+xml", "User-Agent": "Mozilla/5.0"},
+            )
             if html_u.status_code != 200:
                 return {"ok": False, "error": f"GitHub user '{clean_user}' not found ({html_u.status_code})."}
             soup = BeautifulSoup(html_u.text, "html.parser")
