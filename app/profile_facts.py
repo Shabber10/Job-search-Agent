@@ -53,7 +53,7 @@ CANDIDATE_FACTS = {
         {
             "id": "kisandirect",
             "name": "KisanDirect – Farmer-to-Consumer Marketplace",
-            "date": "2026 · Hackathon Winner",
+            "date": "Nov 2026 – Dec 2026 · Hackathon Winner",
             "stack": "React 18, Vite, Tailwind CSS, Flask 3, SQLAlchemy, JWT, Capacitor 8, Razorpay, Supabase",
             "url": "https://github.com/Shabber10/Farmer-Consumer-App",
             "demo": "https://farmer-consumer-app.onrender.com",
@@ -67,7 +67,7 @@ CANDIDATE_FACTS = {
         {
             "id": "stocksence",
             "name": "StockSense India – AI-Powered Stock Analytics Dashboard",
-            "date": "June 2026 – July 2026",
+            "date": "July 2026",
             "stack": "Python, JavaScript, Gemini API, Market-Data APIs",
             "url": "https://github.com/Shabber10/StockSence_India",
             "demo": "https://stocksence-india.onrender.com",
@@ -81,7 +81,7 @@ CANDIDATE_FACTS = {
         {
             "id": "voiceweaver",
             "name": "VoiceWeaver v2 – Multilingual TTS & OCR Web App",
-            "date": "2026",
+            "date": "May 2026 – July 2026",
             "stack": "Node.js, Express.js, JavaScript, Tesseract.js, Edge Neural TTS, SSML, Web Audio API",
             "url": "https://github.com/Shabber10/voiceweaver-v2",
             "demo": "https://voiceweaver-v2.onrender.com",
@@ -95,7 +95,7 @@ CANDIDATE_FACTS = {
         {
             "id": "careweave",
             "name": "CareWeave – Full-Stack Hospital Management System",
-            "date": "2026",
+            "date": "April 2026",
             "stack": "React, TypeScript, Node.js, Express.js, PostgreSQL",
             "url": "https://github.com/Shabber10/hospital-management-system",
             "demo": "",
@@ -109,7 +109,7 @@ CANDIDATE_FACTS = {
         {
             "id": "consistrack",
             "name": "ConsisTrack – Productivity & Progress-Tracking Android App",
-            "date": "2026",
+            "date": "Oct 2026 – Dec 2026",
             "stack": "React Native, Expo, TypeScript, Kotlin, SQLite",
             "url": "https://github.com/Shabber10/todo-clock-notes",
             "demo": "",
