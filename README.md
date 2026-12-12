@@ -1,6 +1,8 @@
-# Shabber Hussain — Job & Freelancing Discovery, Resume PDF & Guided Apply Agent
+# CareerPilot AI — Autonomous Multi-User Job Portal & ATS Resume Agent
 
-Local, human-in-the-loop job & freelancing agent built in `c:\Users\SHABBER HUSSAIN\Desktop\Jobs` based on [`about_me.md`](about_me.md).
+**Live Portal:** [https://shabber-job-portal.onrender.com](https://shabber-job-portal.onrender.com)
+
+Multi-user job discovery, eligibility scoring, tailored 1-page ATS resume PDF generation, and autonomous application portal built with FastAPI, React, Playwright, and Supabase Postgres.
 
 ## Features
 - **Multi-Platform Discovery:**
