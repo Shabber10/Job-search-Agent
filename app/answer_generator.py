@@ -8,37 +8,50 @@ from typing import Any
 from app.profile_facts import CANDIDATE_FACTS
 
 
-STANDARD_ANSWERS: list[tuple[str, str]] = [
-    (r"(full\s*name|your\s*name)", CANDIDATE_FACTS["name"]),
-    (r"(email|mail\s*id)", CANDIDATE_FACTS["email"]),
-    (r"(phone|mobile|contact\s*number)", CANDIDATE_FACTS["phone"]),
-    (r"(current\s*location|city)", "Hyderabad, Telangana, India"),
-    (r"(relocat|willing\s*to\s*relocate)", "Yes, open to relocation anywhere in India for suitable roles."),
-    (r"(graduation\s*year|year\s*of\s*completion|batch)", "2026"),
-    (r"(cgpa|percentage|gpa|ug%)", "7.26 / 10 (No Backlogs)"),
-    (r"(backlog|arrear)", "No backlogs"),
-    (r"(degree|qualification|highest\s*degree|specialization)", "B.Tech in Computer Science Engineering (Parul University, 2026)"),
-    (r"(github)", CANDIDATE_FACTS["github"]),
-    (r"(linkedin)", CANDIDATE_FACTS["linkedin"]),
-    (r"(portfolio|website)", CANDIDATE_FACTS["portfolio"]),
-    (r"(internship|experience)", "AI Automation Intern at ROPODS (SoC Optimum Pvt. Ltd., Jan–Apr 2026): Python, Pytest, Appium, Git/GitHub (~90% manual test-prep time saved)."),
-    (r"(notice\s*period|available\s*to\s*join|immediate)", "Available immediately (2026 graduate, fresher)."),
-]
+def _build_standard_answers(profile: dict[str, Any]) -> list[tuple[str, str]]:
+    edu = (profile.get("education") or [{}])[0]
+    intern = profile.get("internship") or {}
+    prefs = profile.get("preferences") or {}
+    intern_text = ""
+    if intern.get("role") or intern.get("company"):
+        tools_str = ", ".join(intern.get("tools") or [])
+        intern_text = f"{intern.get('role', '')} at {intern.get('company', '')} ({intern.get('duration', '')}): {tools_str}".strip(": ")
+    return [
+        (r"(full\s*name|your\s*name)", str(profile.get("name") or "")),
+        (r"(email|mail\s*id)", str(profile.get("email") or "")),
+        (r"(phone|mobile|contact\s*number)", str(profile.get("phone") or "")),
+        (r"(current\s*location|city)", str(profile.get("location") or "")),
+        (r"(relocat|willing\s*to\s*relocate)", str(profile.get("relocation") or "Yes, open to relocation.")),
+        (r"(graduation\s*year|year\s*of\s*completion|batch)", str(prefs.get("graduation_year") or "2026")),
+        (r"(cgpa|percentage|gpa|ug%)", str(prefs.get("cgpa") or edu.get("degree") or "")),
+        (r"(backlog|arrear)", "No backlogs"),
+        (r"(degree|qualification|highest\s*degree|specialization)", f"{edu.get('degree', '')} ({edu.get('institution', '')})".strip(" ()")),
+        (r"(github)", str(profile.get("github") or "")),
+        (r"(linkedin)", str(profile.get("linkedin") or "")),
+        (r"(portfolio|website)", str(profile.get("portfolio") or "")),
+        (r"(internship|experience)", intern_text),
+        (r"(notice\s*period|available\s*to\s*join|immediate)", "Available immediately."),
+    ]
 
 
-def generate_answer(question: str, opp: dict[str, Any] | None = None) -> dict[str, Any]:
+def generate_answer(
+    question: str,
+    opp: dict[str, Any] | None = None,
+    profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Return a verified answer if known, or escalate unknown/sensitive questions."""
+    prof = profile or CANDIDATE_FACTS
     q_low = (question or "").strip().lower()
     if any(sens in q_low for sens in ("passport", "aadhaar", "pan card", "salary slip", "bank account", "ctc drawn")):
         return {
             "question": question,
             "answer": "",
             "needs_user_input": True,
-            "reason": "Sensitive or non-applicable fresher question — requires manual review.",
+            "reason": "Sensitive or non-applicable question — requires manual review.",
         }
 
-    for pattern, ans in STANDARD_ANSWERS:
-        if re.search(pattern, q_low):
+    for pattern, ans in _build_standard_answers(prof):
+        if re.search(pattern, q_low) and ans:
             return {
                 "question": question,
                 "answer": ans,

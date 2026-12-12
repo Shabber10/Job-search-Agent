@@ -95,7 +95,7 @@ class Database:
                     post_type TEXT NOT NULL DEFAULT 'job',
                     title TEXT NOT NULL,
                     company_or_client TEXT NOT NULL DEFAULT 'Unknown',
-                    url TEXT NOT NULL UNIQUE,
+                    url TEXT NOT NULL,
                     location TEXT NOT NULL DEFAULT 'Not specified',
                     work_mode TEXT NOT NULL DEFAULT 'Not specified',
                     salary_raw TEXT NOT NULL DEFAULT '',
@@ -234,18 +234,137 @@ class Database:
                     meta_json TEXT NOT NULL DEFAULT '{{}}',
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS users (
+                    id {pk_def},
+                    email TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    full_name TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS candidate_profiles (
+                    user_id INTEGER PRIMARY KEY,
+                    profile_json TEXT NOT NULL,
+                    is_complete INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
-            if not self.use_postgres:
+            user_tables = (
+                "opportunities",
+                "applications",
+                "scrape_runs",
+                "chat_messages",
+                "pending_actions",
+                "application_runs",
+                "application_attempts",
+                "application_answers",
+                "application_evidence",
+                "automation_permissions",
+                "followup_tasks",
+                "interviews",
+                "application_events",
+            )
+            if self.use_postgres:
+                for tbl in user_tables:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS user_id INTEGER NOT NULL DEFAULT 1")
+                conn.execute("ALTER TABLE opportunities DROP CONSTRAINT IF EXISTS opportunities_url_key")
+            else:
                 cols = [r["name"] for r in conn.execute("PRAGMA table_info(opportunities)").fetchall()]
                 if "structured_details" not in cols:
                     conn.execute("ALTER TABLE opportunities ADD COLUMN structured_details TEXT NOT NULL DEFAULT ''")
+                for tbl in user_tables:
+                    tcols = [r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
+                    if "user_id" not in tcols:
+                        conn.execute(f"ALTER TABLE {tbl} ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
 
-    def upsert_opportunity(self, data: dict[str, Any]) -> tuple[int, bool]:
-        """Insert an opportunity if its URL is new; return (id, is_new)."""
+            # Seed default primary user (user_id=1) if users table is empty
+            existing_users = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+            cnt = existing_users["cnt"] if isinstance(existing_users, dict) else existing_users[0]
+            if int(cnt) == 0:
+                import os as _os
+                import secrets as _secrets
+                from .auth import hash_password
+                from .profile_facts import CANDIDATE_FACTS
+
+                seed_pw = _os.getenv("SEED_USER_PASSWORD", "").strip() or _secrets.token_urlsafe(18)
+                conn.execute(
+                    "INSERT INTO users (email, password_hash, full_name, created_at) VALUES (?, ?, ?, ?)",
+                    (
+                        CANDIDATE_FACTS["email"].lower(),
+                        hash_password(seed_pw),
+                        CANDIDATE_FACTS["name"].title(),
+                        _utc_now(),
+                    ),
+                )
+                seeded = conn.execute(
+                    "SELECT id FROM users WHERE email = ?", (CANDIDATE_FACTS["email"].lower(),)
+                ).fetchone()
+                seed_uid = int(seeded["id"]) if seeded else 1
+                conn.execute(
+                    "INSERT INTO candidate_profiles (user_id, profile_json, is_complete, updated_at) VALUES (?, ?, 1, ?)",
+                    (seed_uid, json.dumps(CANDIDATE_FACTS), _utc_now()),
+                )
+
+    def create_user(self, email: str, password_hash: str, full_name: str = "") -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO users (email, password_hash, full_name, created_at) VALUES (?, ?, ?, ?)",
+                (email.strip().lower(), password_hash, full_name.strip(), _utc_now()),
+            )
+            return int(cur.lastrowid)
+
+    def get_user_by_email(self, email: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE email = ?", (email.strip().lower(),)).fetchone()
+        return dict(row) if row else None
+
+    def get_user_by_id(self, user_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_profile(self, user_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM candidate_profiles WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        try:
+            profile = json.loads(d.get("profile_json") or "{}")
+        except json.JSONDecodeError:
+            profile = {}
+        return {
+            "user_id": int(d["user_id"]),
+            "profile": profile,
+            "is_complete": bool(d.get("is_complete", 0)),
+            "updated_at": d.get("updated_at", ""),
+        }
+
+    def save_profile(self, user_id: int, profile: dict[str, Any], is_complete: bool = True) -> dict[str, Any]:
+        now = _utc_now()
+        payload = json.dumps(profile)
+        comp = 1 if is_complete else 0
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO candidate_profiles (user_id, profile_json, is_complete, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    profile_json = excluded.profile_json,
+                    is_complete = excluded.is_complete,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, payload, comp, now),
+            )
+            if profile.get("name"):
+                conn.execute("UPDATE users SET full_name = ? WHERE id = ?", (str(profile["name"]).strip(), user_id))
+        return self.get_profile(user_id) or {"user_id": user_id, "profile": profile, "is_complete": is_complete, "updated_at": now}
+
+    def upsert_opportunity(self, data: dict[str, Any], user_id: int = 1) -> tuple[int, bool]:
+        """Insert an opportunity if its URL is new for this user; return (id, is_new)."""
         with self.connect() as conn:
             existing = conn.execute(
-                "SELECT id FROM opportunities WHERE url = ?", (data["url"],)
+                "SELECT id FROM opportunities WHERE url = ? AND user_id = ?", (data["url"], user_id)
             ).fetchone()
             if existing:
                 return int(existing["id"]), False
@@ -253,14 +372,15 @@ class Database:
             cur = conn.execute(
                 """
                 INSERT INTO opportunities (
-                    source, post_type, title, company_or_client, url,
+                    user_id, source, post_type, title, company_or_client, url,
                     location, work_mode, salary_raw, salary_label,
                     eligibility_status, required_skills, optional_skills,
                     match_score, match_reasons, skill_gaps, deadline,
                     raw_description, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    user_id,
                     data["source"],
                     data.get("post_type", "job"),
                     data["title"],
@@ -292,15 +412,16 @@ class Database:
         min_score: int = 0,
         source: str | None = None,
         limit: int = 100,
+        user_id: int = 1,
     ) -> list[dict[str, Any]]:
         query = """
             SELECT o.*, a.resume_pdf_path, a.cover_letter, a.tailored_summary,
                    a.user_verified, a.applied_at, a.notes
             FROM opportunities o
             LEFT JOIN applications a ON o.id = a.opportunity_id
-            WHERE o.match_score >= ?
+            WHERE o.user_id = ? AND o.match_score >= ?
         """
-        params: list[Any] = [min_score]
+        params: list[Any] = [user_id, min_score]
         if post_type:
             query += " AND o.post_type = ?"
             params.append(post_type)
@@ -321,7 +442,7 @@ class Database:
             rows = conn.execute(query, params).fetchall()
         return [self._deserialize_row(r) for r in rows]
 
-    def get_opportunity(self, opp_id: int) -> dict[str, Any] | None:
+    def get_opportunity(self, opp_id: int, user_id: int = 1) -> dict[str, Any] | None:
         with self.connect() as conn:
             row = conn.execute(
                 """
@@ -329,23 +450,23 @@ class Database:
                        a.user_verified, a.applied_at, a.notes
                 FROM opportunities o
                 LEFT JOIN applications a ON o.id = a.opportunity_id
-                WHERE o.id = ?
+                WHERE o.id = ? AND o.user_id = ?
                 """,
-                (opp_id,),
+                (opp_id, user_id),
             ).fetchone()
         return self._deserialize_row(row) if row else None
 
-    def save_structured_details(self, opp_id: int, details: dict[str, Any]) -> None:
+    def save_structured_details(self, opp_id: int, details: dict[str, Any], user_id: int = 1) -> None:
         with self.connect() as conn:
             conn.execute(
-                "UPDATE opportunities SET structured_details = ?, raw_description = COALESCE(NULLIF(?, ''), raw_description) WHERE id = ?",
-                (json.dumps(details), details.get("raw_text", ""), opp_id),
+                "UPDATE opportunities SET structured_details = ?, raw_description = COALESCE(NULLIF(?, ''), raw_description) WHERE id = ? AND user_id = ?",
+                (json.dumps(details), details.get("raw_text", ""), opp_id, user_id),
             )
 
-    def update_status(self, opp_id: int, status: str) -> None:
+    def update_status(self, opp_id: int, status: str, user_id: int = 1) -> None:
         with self.connect() as conn:
             conn.execute(
-                "UPDATE opportunities SET status = ? WHERE id = ?", (status, opp_id)
+                "UPDATE opportunities SET status = ? WHERE id = ? AND user_id = ?", (status, opp_id, user_id)
             )
 
     def save_application_draft(
@@ -354,15 +475,16 @@ class Database:
         resume_pdf_path: str,
         cover_letter: str,
         tailored_summary: str,
+        user_id: int = 1,
     ) -> None:
         now = _utc_now()
         with self.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO applications (
-                    opportunity_id, resume_pdf_path, cover_letter, tailored_summary,
+                    opportunity_id, user_id, resume_pdf_path, cover_letter, tailored_summary,
                     user_verified, updated_at
-                ) VALUES (?, ?, ?, ?, 0, ?)
+                ) VALUES (?, ?, ?, ?, ?, 0, ?)
                 ON CONFLICT(opportunity_id) DO UPDATE SET
                     resume_pdf_path = excluded.resume_pdf_path,
                     cover_letter = excluded.cover_letter,
@@ -370,49 +492,49 @@ class Database:
                     user_verified = 0,
                     updated_at = excluded.updated_at
                 """,
-                (opp_id, resume_pdf_path, cover_letter, tailored_summary, now),
+                (opp_id, user_id, resume_pdf_path, cover_letter, tailored_summary, now),
             )
             conn.execute(
-                "UPDATE opportunities SET status = 'prepared' WHERE id = ?", (opp_id,)
+                "UPDATE opportunities SET status = 'prepared' WHERE id = ? AND user_id = ?", (opp_id, user_id)
             )
 
     def verify_application(
-        self, opp_id: int, cover_letter: str | None = None, notes: str | None = None
+        self, opp_id: int, cover_letter: str | None = None, notes: str | None = None, user_id: int = 1
     ) -> None:
         now = _utc_now()
         with self.connect() as conn:
             if cover_letter is not None:
                 conn.execute(
-                    "UPDATE applications SET cover_letter = ?, user_verified = 1, updated_at = ? WHERE opportunity_id = ?",
-                    (cover_letter, now, opp_id),
+                    "UPDATE applications SET cover_letter = ?, user_verified = 1, updated_at = ? WHERE opportunity_id = ? AND user_id = ?",
+                    (cover_letter, now, opp_id, user_id),
                 )
             else:
                 conn.execute(
-                    "UPDATE applications SET user_verified = 1, updated_at = ? WHERE opportunity_id = ?",
-                    (now, opp_id),
+                    "UPDATE applications SET user_verified = 1, updated_at = ? WHERE opportunity_id = ? AND user_id = ?",
+                    (now, opp_id, user_id),
                 )
             if notes is not None:
                 conn.execute(
-                    "UPDATE applications SET notes = ? WHERE opportunity_id = ?",
-                    (notes, opp_id),
+                    "UPDATE applications SET notes = ? WHERE opportunity_id = ? AND user_id = ?",
+                    (notes, opp_id, user_id),
                 )
 
-    def mark_applied(self, opp_id: int, notes: str = "") -> None:
+    def mark_applied(self, opp_id: int, notes: str = "", user_id: int = 1) -> None:
         now = _utc_now()
         with self.connect() as conn:
             conn.execute(
-                "UPDATE applications SET applied_at = ?, notes = ?, updated_at = ? WHERE opportunity_id = ?",
-                (now, notes, now, opp_id),
+                "UPDATE applications SET applied_at = ?, notes = ?, updated_at = ? WHERE opportunity_id = ? AND user_id = ?",
+                (now, notes, now, opp_id, user_id),
             )
             conn.execute(
-                "UPDATE opportunities SET status = 'applied' WHERE id = ?", (opp_id,)
+                "UPDATE opportunities SET status = 'applied' WHERE id = ? AND user_id = ?", (opp_id, user_id)
             )
 
-    def log_scrape_start(self, sources: list[str]) -> int:
+    def log_scrape_start(self, sources: list[str], user_id: int = 1) -> int:
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO scrape_runs (started_at, sources, status) VALUES (?, ?, 'running')",
-                (_utc_now(), json.dumps(sources)),
+                "INSERT INTO scrape_runs (user_id, started_at, sources, status) VALUES (?, ?, ?, 'running')",
+                (user_id, _utc_now(), json.dumps(sources)),
             )
             return int(cur.lastrowid)
 
@@ -430,10 +552,10 @@ class Database:
                 (_utc_now(), total_found, new_added, status, error, run_id),
             )
 
-    def list_scrape_runs(self, limit: int = 10) -> list[dict[str, Any]]:
+    def list_scrape_runs(self, limit: int = 10, user_id: int = 1) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM scrape_runs ORDER BY id DESC LIMIT ?", (limit,)
+                "SELECT * FROM scrape_runs WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit)
             ).fetchall()
         result = []
         for r in rows:
@@ -457,18 +579,18 @@ class Database:
         d["user_verified"] = bool(d.get("user_verified", 0))
         return d
 
-    def add_chat_message(self, role: str, content: str, action_data: dict[str, Any] | None = None) -> int:
+    def add_chat_message(self, role: str, content: str, action_data: dict[str, Any] | None = None, user_id: int = 1) -> int:
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO chat_messages (role, content, action_json, created_at) VALUES (?, ?, ?, ?)",
-                (role, content, json.dumps(action_data or {}), _utc_now()),
+                "INSERT INTO chat_messages (user_id, role, content, action_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (user_id, role, content, json.dumps(action_data or {}), _utc_now()),
             )
             return int(cur.lastrowid)
 
-    def get_chat_history(self, limit: int = 50) -> list[dict[str, Any]]:
+    def get_chat_history(self, limit: int = 50, user_id: int = 1) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM chat_messages ORDER BY id DESC LIMIT ?", (limit,)
+                "SELECT * FROM chat_messages WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit)
             ).fetchall()
         out = []
         for r in reversed(rows):
@@ -480,45 +602,45 @@ class Database:
             out.append(d)
         return out
 
-    def clear_chat_history(self) -> None:
+    def clear_chat_history(self, user_id: int = 1) -> None:
         with self.connect() as conn:
-            conn.execute("DELETE FROM chat_messages")
+            conn.execute("DELETE FROM chat_messages WHERE user_id = ?", (user_id,))
 
-    def create_pending_action(self, action_type: str, payload: dict[str, Any]) -> int:
+    def create_pending_action(self, action_type: str, payload: dict[str, Any], user_id: int = 1) -> int:
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO pending_actions (action_type, payload_json, status, created_at) VALUES (?, ?, 'pending', ?)",
-                (action_type, json.dumps(payload), _utc_now()),
+                "INSERT INTO pending_actions (user_id, action_type, payload_json, status, created_at) VALUES (?, ?, ?, 'pending', ?)",
+                (user_id, action_type, json.dumps(payload), _utc_now()),
             )
             return int(cur.lastrowid)
 
-    def get_pending_action(self, action_id: int) -> dict[str, Any] | None:
+    def get_pending_action(self, action_id: int, user_id: int = 1) -> dict[str, Any] | None:
         with self.connect() as conn:
-            row = conn.execute("SELECT * FROM pending_actions WHERE id = ?", (action_id,)).fetchone()
+            row = conn.execute("SELECT * FROM pending_actions WHERE id = ? AND user_id = ?", (action_id, user_id)).fetchone()
         if not row:
             return None
         d = dict(row)
         d["payload"] = json.loads(d.pop("payload_json", "{}") or "{}")
         return d
 
-    def resolve_pending_action(self, action_id: int, status: str) -> None:
+    def resolve_pending_action(self, action_id: int, status: str, user_id: int = 1) -> None:
         with self.connect() as conn:
-            conn.execute("UPDATE pending_actions SET status = ? WHERE id = ?", (status, action_id))
+            conn.execute("UPDATE pending_actions SET status = ? WHERE id = ? AND user_id = ?", (status, action_id, user_id))
 
-    def get_automation_permissions(self) -> dict[str, Any]:
+    def get_automation_permissions(self, user_id: int = 1) -> dict[str, Any]:
         with self.connect() as conn:
-            row = conn.execute("SELECT * FROM automation_permissions ORDER BY id ASC LIMIT 1").fetchone()
+            row = conn.execute("SELECT * FROM automation_permissions WHERE user_id = ? ORDER BY id ASC LIMIT 1", (user_id,)).fetchone()
             if not row:
                 default_sources = json.dumps(["Company Portals", "Naukri", "Internshala", "LinkedIn", "Public Boards"])
                 conn.execute(
                     """
                     INSERT INTO automation_permissions (
-                        automation_level, daily_limit, ask_before_email, include_freelance, allowed_sources, updated_at
-                    ) VALUES ('level2', 0, 1, 1, ?, ?)
+                        user_id, automation_level, daily_limit, ask_before_email, include_freelance, allowed_sources, updated_at
+                    ) VALUES (?, 'level2', 0, 1, 1, ?, ?)
                     """,
-                    (default_sources, _utc_now()),
+                    (user_id, default_sources, _utc_now()),
                 )
-                row = conn.execute("SELECT * FROM automation_permissions ORDER BY id ASC LIMIT 1").fetchone()
+                row = conn.execute("SELECT * FROM automation_permissions WHERE user_id = ? ORDER BY id ASC LIMIT 1", (user_id,)).fetchone()
         d = dict(row)
         d["ask_before_email"] = bool(d.get("ask_before_email", 1))
         d["include_freelance"] = bool(d.get("include_freelance", 1))
@@ -528,8 +650,8 @@ class Database:
             d["allowed_sources"] = []
         return d
 
-    def update_automation_permissions(self, data: dict[str, Any]) -> dict[str, Any]:
-        current = self.get_automation_permissions()
+    def update_automation_permissions(self, data: dict[str, Any], user_id: int = 1) -> dict[str, Any]:
+        current = self.get_automation_permissions(user_id=user_id)
         level = data.get("automation_level", current["automation_level"])
         daily_limit = int(data.get("daily_limit", current["daily_limit"]))
         ask_email = 1 if data.get("ask_before_email", current["ask_before_email"]) else 0
@@ -540,22 +662,22 @@ class Database:
                 """
                 UPDATE automation_permissions
                 SET automation_level = ?, daily_limit = ?, ask_before_email = ?, include_freelance = ?, allowed_sources = ?, updated_at = ?
-                WHERE id = ?
+                WHERE id = ? AND user_id = ?
                 """,
-                (level, daily_limit, ask_email, inc_freelance, sources, _utc_now(), current["id"]),
+                (level, daily_limit, ask_email, inc_freelance, sources, _utc_now(), current["id"], user_id),
             )
-        return self.get_automation_permissions()
+        return self.get_automation_permissions(user_id=user_id)
 
-    def log_application_event(self, event_type: str, message: str, opp_id: int | None = None, meta: dict[str, Any] | None = None) -> None:
+    def log_application_event(self, event_type: str, message: str, opp_id: int | None = None, meta: dict[str, Any] | None = None, user_id: int = 1) -> None:
         with self.connect() as conn:
             conn.execute(
-                "INSERT INTO application_events (opportunity_id, event_type, message, meta_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                (opp_id, event_type, message, json.dumps(meta or {}), _utc_now()),
+                "INSERT INTO application_events (user_id, opportunity_id, event_type, message, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, opp_id, event_type, message, json.dumps(meta or {}), _utc_now()),
             )
 
-    def list_application_events(self, limit: int = 60) -> list[dict[str, Any]]:
+    def list_application_events(self, limit: int = 60, user_id: int = 1) -> list[dict[str, Any]]:
         with self.connect() as conn:
-            rows = conn.execute("SELECT * FROM application_events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            rows = conn.execute("SELECT * FROM application_events WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit)).fetchall()
         out = []
         for r in rows:
             d = dict(r)
@@ -566,11 +688,11 @@ class Database:
             out.append(d)
         return out
 
-    def start_application_run(self, mode: str = "level2") -> int:
+    def start_application_run(self, mode: str = "level2", user_id: int = 1) -> int:
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO application_runs (mode, started_at, status) VALUES (?, ?, 'running')",
-                (mode, _utc_now()),
+                "INSERT INTO application_runs (user_id, mode, started_at, status) VALUES (?, ?, ?, 'running')",
+                (user_id, mode, _utc_now()),
             )
             return int(cur.lastrowid)
 
@@ -585,55 +707,55 @@ class Database:
                 (_utc_now(), evaluated, submitted, pending, skipped, run_id),
             )
 
-    def create_application_attempt(self, run_id: int | None, opp_id: int, status: str, reason: str, pdf_path: str = "") -> int:
+    def create_application_attempt(self, run_id: int | None, opp_id: int, status: str, reason: str, pdf_path: str = "", user_id: int = 1) -> int:
         now = _utc_now()
         with self.connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO application_attempts (run_id, opportunity_id, status, reason, resume_pdf_path, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO application_attempts (user_id, run_id, opportunity_id, status, reason, resume_pdf_path, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (run_id, opp_id, status, reason, pdf_path, now, now),
+                (user_id, run_id, opp_id, status, reason, pdf_path, now, now),
             )
             return int(cur.lastrowid)
 
-    def list_pending_attempts(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_pending_attempts(self, limit: int = 50, user_id: int = 1) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
                 """
                 SELECT att.*, o.title, o.company_or_client, o.source, o.url, o.location, o.match_score, o.salary_label
                 FROM application_attempts att
                 JOIN opportunities o ON o.id = att.opportunity_id
-                WHERE att.status = 'pending_review'
+                WHERE att.status = 'pending_review' AND o.user_id = ?
                 ORDER BY att.id DESC LIMIT ?
                 """,
-                (limit,),
+                (user_id, limit),
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def resolve_application_attempt(self, attempt_id: int, status: str, reason: str = "") -> dict[str, Any] | None:
+    def resolve_application_attempt(self, attempt_id: int, status: str, reason: str = "", user_id: int = 1) -> dict[str, Any] | None:
         with self.connect() as conn:
-            row = conn.execute("SELECT * FROM application_attempts WHERE id = ?", (attempt_id,)).fetchone()
+            row = conn.execute("SELECT * FROM application_attempts WHERE id = ? AND user_id = ?", (attempt_id, user_id)).fetchone()
             if not row:
                 return None
             conn.execute(
-                "UPDATE application_attempts SET status = ?, reason = ?, updated_at = ? WHERE id = ?",
-                (status, reason or row["reason"], _utc_now(), attempt_id),
+                "UPDATE application_attempts SET status = ?, reason = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                (status, reason or row["reason"], _utc_now(), attempt_id, user_id),
             )
         return dict(row)
 
-    def record_application_evidence(self, attempt_id: int | None, opp_id: int, confirmation_text: str, confirmation_url: str = "") -> int:
+    def record_application_evidence(self, attempt_id: int | None, opp_id: int, confirmation_text: str, confirmation_url: str = "", user_id: int = 1) -> int:
         with self.connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO application_evidence (attempt_id, opportunity_id, confirmation_text, confirmation_url, submitted_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO application_evidence (user_id, attempt_id, opportunity_id, confirmation_text, confirmation_url, submitted_at)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (attempt_id, opp_id, confirmation_text, confirmation_url, _utc_now()),
+                (user_id, attempt_id, opp_id, confirmation_text, confirmation_url, _utc_now()),
             )
             return int(cur.lastrowid)
 
-    def list_application_history(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_application_history(self, limit: int = 50, user_id: int = 1) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
                 """
@@ -642,31 +764,31 @@ class Database:
                 FROM opportunities o
                 LEFT JOIN applications a ON o.id = a.opportunity_id
                 LEFT JOIN application_evidence e ON o.id = e.opportunity_id
-                WHERE o.status = 'applied'
+                WHERE o.status = 'applied' AND o.user_id = ?
                 ORDER BY COALESCE(e.submitted_at, a.applied_at, o.created_at) DESC
                 LIMIT ?
                 """,
-                (limit,),
+                (user_id, limit),
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def save_application_answer(self, opp_id: int, question: str, answer: str, approved: bool = False) -> int:
+    def save_application_answer(self, opp_id: int, question: str, answer: str, approved: bool = False, user_id: int = 1) -> int:
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO application_answers (opportunity_id, question, answer, source, approved, created_at) VALUES (?, ?, ?, 'verified_profile', ?, ?)",
-                (opp_id, question, answer, 1 if approved else 0, _utc_now()),
+                "INSERT INTO application_answers (user_id, opportunity_id, question, answer, source, approved, created_at) VALUES (?, ?, ?, ?, 'verified_profile', ?, ?)",
+                (user_id, opp_id, question, answer, 1 if approved else 0, _utc_now()),
             )
             return int(cur.lastrowid)
 
-    def list_interviews(self) -> list[dict[str, Any]]:
+    def list_interviews(self, user_id: int = 1) -> list[dict[str, Any]]:
         with self.connect() as conn:
-            rows = conn.execute("SELECT * FROM interviews ORDER BY id DESC").fetchall()
+            rows = conn.execute("SELECT * FROM interviews WHERE user_id = ? ORDER BY id DESC", (user_id,)).fetchall()
         return [dict(r) for r in rows]
 
-    def create_interview(self, company: str, role: str, scheduled_at: str = "", round_name: str = "Technical Round 1", prep_notes: str = "", opp_id: int | None = None) -> int:
+    def create_interview(self, company: str, role: str, scheduled_at: str = "", round_name: str = "Technical Round 1", prep_notes: str = "", opp_id: int | None = None, user_id: int = 1) -> int:
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO interviews (opportunity_id, company, role, scheduled_at, round_name, prep_notes, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?)",
-                (opp_id, company, role, scheduled_at, round_name, prep_notes, _utc_now()),
+                "INSERT INTO interviews (user_id, opportunity_id, company, role, scheduled_at, round_name, prep_notes, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', ?)",
+                (user_id, opp_id, company, role, scheduled_at, round_name, prep_notes, _utc_now()),
             )
             return int(cur.lastrowid)

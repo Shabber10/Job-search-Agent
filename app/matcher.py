@@ -117,7 +117,7 @@ def classify_salary(
     return SALARY_NOT_DISCLOSED
 
 
-def _deterministic_score(opp: dict[str, Any]) -> dict[str, Any]:
+def _deterministic_score(opp: dict[str, Any], profile: dict[str, Any] | None = None) -> dict[str, Any]:
     title = (opp.get("title") or "").lower()
     desc = (opp.get("raw_description") or "").lower()
     loc = (opp.get("location") or "").lower()
@@ -148,7 +148,15 @@ def _deterministic_score(opp: dict[str, Any]) -> dict[str, Any]:
     qa_has_python_ai = ("python" in combined) or ("ai" in combined) or ("llm" in combined)
     qa_penalty = 25 if (is_qa and not qa_has_python_ai) else 0
 
-    matched_skills = [s for s in KNOWN_SKILLS if re.search(rf"\b{re.escape(s)}\b", combined)]
+    skill_pool = list(KNOWN_SKILLS)
+    if profile and isinstance(profile.get("skills"), dict):
+        for csv_val in profile["skills"].values():
+            for s in str(csv_val or "").split(","):
+                tok = s.strip().lower()
+                if tok and tok not in skill_pool and len(tok) > 1:
+                    skill_pool.append(tok)
+
+    matched_skills = [s for s in skill_pool if re.search(rf"\b{re.escape(s)}\b", combined)]
 
     role_bonus = 0
     if any(k in title for k in ["python", "backend", "full stack", "fullstack", "ai", "genai", "ml", "software engineer", "react", "developer"]):
@@ -192,21 +200,27 @@ def _deterministic_score(opp: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def score_opportunity(opp: dict[str, Any]) -> dict[str, Any]:
+async def score_opportunity(opp: dict[str, Any], profile: dict[str, Any] | None = None) -> dict[str, Any]:
     """Score an opportunity using deterministic rules, refined by LLM when configured."""
-    base = _deterministic_score(opp)
+    prof = profile or CANDIDATE_FACTS
+    base = _deterministic_score(opp, prof)
     if not llm_client.is_configured():
         return base
 
-    prompt = f"""You are evaluating a job/freelance opportunity for Shabber Hussain (2026 B.Tech CSE graduate).
+    skills_dict = prof.get("skills") or {}
+    skills_str = "; ".join(f"{k}: {v}" for k, v in skills_dict.items() if v)
+    prefs = prof.get("preferences") or {}
+    cand_name = (prof.get("name") or "Candidate").title()
+    grad_year = prefs.get("graduation_year") or "2026"
+    intern = prof.get("internship") or {}
+    intern_summary = f"{intern.get('role', '')} at {intern.get('company', '')}" if intern.get("company") else "Fresher / Projects"
+    prompt = f"""You are evaluating a job/freelance opportunity for {cand_name} ({grad_year} graduate).
 Candidate facts:
-- Core intermediate skills: Python, SQL/MySQL, Flask, JavaScript, React, Node.js, Express.js, Git, Generative AI/LLMs.
-- Advanced: HTML/CSS.
-- Beginner: Pytest, Appium, Selenium, REST APIs, LangChain/RAG.
-- Experience: 1 unpaid AI Automation internship at ROPODS (Jan-Apr 2026); 5 deployed projects.
-- Target: Full-time >=6 LPA (5-6 LPA secondary), Part-time/Freelance >=200 INR/hr, or Not Disclosed.
-- Location: Hyderabad preferred; open to relocation within India ONLY (no passport/visa currently); remote welcome. Reject or heavily penalize onsite/hybrid jobs outside India.
-- QA Automation only if Python or AI is central. Never mark 2+ yr senior roles as high match.
+- Verified skills: {skills_str or 'Python, SQL, JavaScript'}
+- Experience: {intern_summary}; {len(prof.get('projects') or [])} projects.
+- Target: Full-time >=6 LPA (metro/MNC >=4 LPA, home city >=3.5 LPA), Freelance >=200 INR/hr, or Not Disclosed.
+- Location: {prof.get('location', 'India')}; {prof.get('relocation', 'Open to relocation within India')}. Reject or heavily penalize restricted outside-India roles.
+- Never mark 2+ yr senior roles as high match for a fresher.
 
 Opportunity:
 Title: {opp.get('title')}

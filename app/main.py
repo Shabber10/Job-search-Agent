@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -17,6 +17,13 @@ from app.answer_generator import generate_answer
 from app.application_orchestrator import run_application_pipeline
 from app.application_verifier import verify_and_mark_applied
 from app.applier import launch_guided_apply
+from app.auth import (
+    SESSION_COOKIE,
+    create_session_token,
+    hash_password,
+    verify_password,
+    verify_session_token,
+)
 from app.browser_apply_engine import prepare_browser_application
 from app.chat_agent import confirm_pending_action, handle_chat_message
 from app.followup_manager import draft_followup_message, list_followups, schedule_followup
@@ -27,12 +34,56 @@ from app.job_details import extract_full_job_details
 from app.llm_client import llm_client
 from app.matcher import score_opportunity
 from app.notifier import is_email_configured, send_jobs_digest_email, send_recruiter_application_email
-from app.profile_facts import CANDIDATE_FACTS
+from app.profile_facts import BLANK_PROFILE_TEMPLATE, get_active_profile
+from app.profile_importer import import_github_profile
 from app.resume_builder import generate_tailored_pdf
 from app.scrapers.browser_collectors import collect_browser_sources, open_login_browser
 from app.scrapers.public_boards import collect_all_public
 
 db = Database()
+
+
+def get_current_user(request: Request) -> dict[str, Any]:
+    token = request.cookies.get(SESSION_COOKIE, "")
+    payload = verify_session_token(token) if token else None
+    if not payload:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    user = db.get_user_by_id(int(payload["uid"]))
+    if not user:
+        raise HTTPException(status_code=401, detail="Session invalid")
+    return user
+
+
+def _set_session_cookie(response: Response, user_id: int, email: str) -> None:
+    token = create_session_token(user_id, email)
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 14,
+        path="/",
+    )
+
+
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    full_name: str = ""
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class ProfileUpdateRequest(BaseModel):
+    profile: dict[str, Any]
+    is_complete: bool = True
+
+
+class GitHubImportRequest(BaseModel):
+    username: str
 
 
 class ScrapeRequest(BaseModel):
@@ -102,7 +153,7 @@ class AnswerQuestionRequest(BaseModel):
 
 
 async def run_discovery_pipeline(
-    include_public: bool = True, browser_sources: list[str] | None = None
+    include_public: bool = True, browser_sources: list[str] | None = None, user_id: int = 1
 ) -> dict[str, Any]:
     sources_used: list[str] = []
     if include_public:
@@ -110,7 +161,8 @@ async def run_discovery_pipeline(
     if browser_sources:
         sources_used.extend(browser_sources)
 
-    run_id = db.log_scrape_start(sources_used)
+    profile = get_active_profile(db, user_id)
+    run_id = db.log_scrape_start(sources_used, user_id=user_id)
     warnings: list[str] = []
     raw_items = []
 
@@ -136,9 +188,9 @@ async def run_discovery_pipeline(
                 "deadline": item.deadline,
                 "raw_description": item.raw_description,
             }
-            scored = await score_opportunity(opp_dict)
+            scored = await score_opportunity(opp_dict, profile=profile)
             opp_dict.update(scored)
-            _, is_new = db.upsert_opportunity(opp_dict)
+            _, is_new = db.upsert_opportunity(opp_dict, user_id=user_id)
             if is_new:
                 new_added += 1
 
@@ -192,9 +244,86 @@ def health() -> dict[str, Any]:
     }
 
 
+@app.post("/api/auth/register")
+def register_user(req: RegisterRequest, response: Response) -> dict[str, Any]:
+    email = req.email.strip().lower()
+    if "@" not in email or len(req.password) < 6:
+        raise HTTPException(status_code=400, detail="Valid email and password (min 6 characters) are required.")
+    if db.get_user_by_email(email):
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    uid = db.create_user(email, hash_password(req.password), req.full_name)
+    import copy
+    blank = copy.deepcopy(BLANK_PROFILE_TEMPLATE)
+    blank["email"] = email
+    blank["name"] = (req.full_name or email.split("@")[0]).upper()
+    prof_rec = db.save_profile(uid, blank, is_complete=False)
+    _set_session_cookie(response, uid, email)
+    return {
+        "user": {"id": uid, "email": email, "full_name": req.full_name.strip()},
+        "profile": prof_rec["profile"],
+        "is_complete": prof_rec["is_complete"],
+    }
+
+
+@app.post("/api/auth/login")
+def login_user(req: LoginRequest, response: Response) -> dict[str, Any]:
+    email = req.email.strip().lower()
+    user = db.get_user_by_email(email)
+    if not user or not verify_password(req.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    _set_session_cookie(response, int(user["id"]), user["email"])
+    prof_rec = db.get_profile(int(user["id"]))
+    return {
+        "user": {"id": int(user["id"]), "email": user["email"], "full_name": user.get("full_name", "")},
+        "profile": (prof_rec or {}).get("profile") or get_active_profile(db, int(user["id"])),
+        "is_complete": bool((prof_rec or {}).get("is_complete", False)),
+    }
+
+
+@app.post("/api/auth/logout")
+def logout_user(response: Response) -> dict[str, str]:
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"status": "logged_out"}
+
+
+@app.get("/api/auth/me")
+def get_me(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    prof_rec = db.get_profile(uid)
+    return {
+        "user": {"id": uid, "email": user["email"], "full_name": user.get("full_name", "")},
+        "profile": (prof_rec or {}).get("profile") or get_active_profile(db, uid),
+        "is_complete": bool((prof_rec or {}).get("is_complete", False)),
+        "llm_configured": llm_client.is_configured(),
+    }
+
+
 @app.get("/api/profile")
-def get_profile() -> dict[str, Any]:
-    return {"facts": CANDIDATE_FACTS, "llm_configured": llm_client.is_configured()}
+def get_profile(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    prof_rec = db.get_profile(uid)
+    return {
+        "facts": get_active_profile(db, uid),
+        "is_complete": bool((prof_rec or {}).get("is_complete", False)),
+        "llm_configured": llm_client.is_configured(),
+    }
+
+
+@app.put("/api/profile")
+def update_profile(req: ProfileUpdateRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    saved = db.save_profile(uid, req.profile, is_complete=req.is_complete)
+    return {"facts": saved["profile"], "is_complete": saved["is_complete"]}
+
+
+@app.post("/api/profiles/import-github")
+async def import_github(req: GitHubImportRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if not req.username.strip():
+        raise HTTPException(status_code=400, detail="GitHub username is required.")
+    try:
+        return await import_github_profile(req.username.strip())
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"GitHub import failed: {exc}")
 
 
 @app.get("/api/opportunities")
@@ -204,6 +333,7 @@ def list_opportunities(
     salary_label: str | None = None,
     min_score: int = 0,
     source: str | None = None,
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     items = db.list_opportunities(
         post_type=post_type or None,
@@ -211,45 +341,51 @@ def list_opportunities(
         salary_label=salary_label or None,
         min_score=min_score,
         source=source or None,
+        user_id=int(user["id"]),
     )
     return {"items": items, "count": len(items)}
 
 
 @app.post("/api/scrape")
-async def trigger_scrape(req: ScrapeRequest) -> dict[str, Any]:
+async def trigger_scrape(req: ScrapeRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return await run_discovery_pipeline(
         include_public=req.include_public,
         browser_sources=req.browser_sources,
+        user_id=int(user["id"]),
     )
 
 
 @app.get("/api/scrape-runs")
-def get_scrape_runs() -> dict[str, Any]:
-    return {"runs": db.list_scrape_runs()}
+def get_scrape_runs(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"runs": db.list_scrape_runs(user_id=int(user["id"]))}
 
 
 @app.post("/api/opportunities/{opp_id}/enrich")
-async def enrich_opportunity(opp_id: int) -> dict[str, Any]:
-    opp = db.get_opportunity(opp_id)
+async def enrich_opportunity(opp_id: int, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    opp = db.get_opportunity(opp_id, user_id=uid)
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
     details = await extract_full_job_details(opp)
-    db.save_structured_details(opp_id, details)
+    db.save_structured_details(opp_id, details, user_id=uid)
     return {"opportunity_id": opp_id, "structured_details": details}
 
 
 @app.post("/api/prepare/{opp_id}")
-async def prepare_application(opp_id: int) -> dict[str, Any]:
-    opp = db.get_opportunity(opp_id)
+async def prepare_application(opp_id: int, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    opp = db.get_opportunity(opp_id, user_id=uid)
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
 
-    result = await generate_tailored_pdf(opp)
+    profile = get_active_profile(db, uid)
+    result = await generate_tailored_pdf(opp, profile=profile)
     db.save_application_draft(
         opp_id=opp_id,
         resume_pdf_path=result["pdf_path"],
         cover_letter=result["cover_letter"],
         tailored_summary=result["tailored_summary"],
+        user_id=uid,
     )
     return {
         "opportunity_id": opp_id,
@@ -304,19 +440,21 @@ async def serve_resume_pdf(filename: str) -> FileResponse:
 
 
 @app.post("/api/verify/{opp_id}")
-def verify_application(opp_id: int, req: VerifyRequest) -> dict[str, Any]:
-    opp = db.get_opportunity(opp_id)
+def verify_application(opp_id: int, req: VerifyRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    opp = db.get_opportunity(opp_id, user_id=uid)
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
     if not opp.get("resume_pdf_path"):
         raise HTTPException(status_code=400, detail="Generate resume PDF before verifying.")
-    db.verify_application(opp_id, cover_letter=req.cover_letter, notes=req.notes)
+    db.verify_application(opp_id, cover_letter=req.cover_letter, notes=req.notes, user_id=uid)
     return {"status": "verified", "opportunity_id": opp_id}
 
 
 @app.post("/api/apply/{opp_id}")
-async def apply_guided(opp_id: int, background_tasks: BackgroundTasks) -> dict[str, Any]:
-    opp = db.get_opportunity(opp_id)
+async def apply_guided(opp_id: int, background_tasks: BackgroundTasks, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    opp = db.get_opportunity(opp_id, user_id=uid)
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
     if not opp.get("user_verified"):
@@ -333,20 +471,22 @@ async def apply_guided(opp_id: int, background_tasks: BackgroundTasks) -> dict[s
 
 
 @app.post("/api/mark-applied/{opp_id}")
-def mark_applied(opp_id: int, req: MarkAppliedRequest) -> dict[str, Any]:
-    opp = db.get_opportunity(opp_id)
+def mark_applied(opp_id: int, req: MarkAppliedRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    opp = db.get_opportunity(opp_id, user_id=uid)
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
-    db.mark_applied(opp_id, notes=req.notes)
+    db.mark_applied(opp_id, notes=req.notes, user_id=uid)
     return {"status": "applied", "opportunity_id": opp_id}
 
 
 @app.post("/api/skip/{opp_id}")
-def skip_opportunity(opp_id: int) -> dict[str, Any]:
-    opp = db.get_opportunity(opp_id)
+def skip_opportunity(opp_id: int, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    opp = db.get_opportunity(opp_id, user_id=uid)
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
-    db.update_status(opp_id, "skipped")
+    db.update_status(opp_id, "skipped", user_id=uid)
     return {"status": "skipped", "opportunity_id": opp_id}
 
 
@@ -360,8 +500,8 @@ async def launch_login(req: LoginBrowserRequest, background_tasks: BackgroundTas
 
 
 @app.post("/api/notify-email")
-def notify_email(req: NotifyEmailRequest) -> dict[str, Any]:
-    items = db.list_opportunities(min_score=req.min_score, limit=req.limit)
+def notify_email(req: NotifyEmailRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    items = db.list_opportunities(min_score=req.min_score, limit=req.limit, user_id=int(user["id"]))
     if not items:
         raise HTTPException(status_code=400, detail="No opportunities match the requested score.")
     try:
@@ -371,13 +511,16 @@ def notify_email(req: NotifyEmailRequest) -> dict[str, Any]:
 
 
 @app.post("/api/opportunities/{opp_id}/email-recruiter")
-def email_recruiter(opp_id: int, req: RecruiterEmailRequest) -> dict[str, Any]:
-    opp = db.get_opportunity(opp_id)
+def email_recruiter(opp_id: int, req: RecruiterEmailRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    opp = db.get_opportunity(opp_id, user_id=uid)
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
     if not opp.get("resume_pdf_path"):
         raise HTTPException(status_code=400, detail="Generate tailored Resume PDF first.")
-    subject = req.subject or f"Application for {opp['title']} — Shabber Hussain"
+    profile = get_active_profile(db, uid)
+    cand_name = (profile.get("name") or "Candidate").title()
+    subject = req.subject or f"Application for {opp['title']} — {cand_name}"
     body = req.body or opp.get("cover_letter") or "Please find attached my tailored resume."
     try:
         res = send_recruiter_application_email(
@@ -386,62 +529,64 @@ def email_recruiter(opp_id: int, req: RecruiterEmailRequest) -> dict[str, Any]:
             body_text=body,
             pdf_path=opp["resume_pdf_path"],
         )
-        db.verify_application(opp_id, cover_letter=body, notes=f"Emailed {req.to_email}")
-        db.mark_applied(opp_id, notes=f"Emailed {req.to_email}")
+        db.verify_application(opp_id, cover_letter=body, notes=f"Emailed {req.to_email}", user_id=uid)
+        db.mark_applied(opp_id, notes=f"Emailed {req.to_email}", user_id=uid)
         return res
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.get("/api/chat/history")
-def get_chat_history() -> dict[str, Any]:
-    return {"messages": db.get_chat_history(limit=50)}
+def get_chat_history(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"messages": db.get_chat_history(limit=50, user_id=int(user["id"]))}
 
 
 @app.delete("/api/chat/history")
-def clear_chat_history() -> dict[str, str]:
-    db.clear_chat_history()
+def clear_chat_history(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, str]:
+    db.clear_chat_history(user_id=int(user["id"]))
     return {"status": "cleared"}
 
 
 @app.post("/api/chat")
-async def post_chat(req: ChatMessageRequest) -> dict[str, Any]:
+async def post_chat(req: ChatMessageRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     msg = req.message.strip()
     if not msg:
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
-    return await handle_chat_message(db, msg)
+    return await handle_chat_message(db, msg, user_id=int(user["id"]))
 
 
 @app.post("/api/chat/confirm/{action_id}")
-def post_chat_confirm(action_id: int, req: ConfirmActionRequest) -> dict[str, Any]:
-    return confirm_pending_action(db, action_id, req.approve)
+def post_chat_confirm(action_id: int, req: ConfirmActionRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return confirm_pending_action(db, action_id, req.approve, user_id=int(user["id"]))
 
 
 @app.get("/api/automation/settings")
-def get_automation_settings() -> dict[str, Any]:
-    return db.get_automation_permissions()
+def get_automation_settings(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return db.get_automation_permissions(user_id=int(user["id"]))
 
 
 @app.put("/api/automation/settings")
-def put_automation_settings(req: AutomationSettingsRequest) -> dict[str, Any]:
-    updated = db.update_automation_permissions(req.model_dump())
-    db.log_application_event("settings_updated", f"Updated automation level={updated['automation_level']}, daily_limit={updated['daily_limit'] or 'unlimited'}.")
+def put_automation_settings(req: AutomationSettingsRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    updated = db.update_automation_permissions(req.model_dump(), user_id=uid)
+    db.log_application_event("settings_updated", f"Updated automation level={updated['automation_level']}, daily_limit={updated['daily_limit'] or 'unlimited'}.", user_id=uid)
     return updated
 
 
 @app.post("/api/automation/run")
-async def trigger_automation_run(limit: int = 10) -> dict[str, Any]:
-    return await run_application_pipeline(db, limit=limit)
+async def trigger_automation_run(limit: int = 10, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return await run_application_pipeline(db, limit=limit, user_id=int(user["id"]))
 
 
 @app.get("/api/automation/pending")
-def get_pending_reviews() -> dict[str, Any]:
-    return {"items": db.list_pending_attempts()}
+def get_pending_reviews(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"items": db.list_pending_attempts(user_id=int(user["id"]))}
 
 
 @app.post("/api/automation/pending/{attempt_id}/resolve")
-def resolve_pending_review(attempt_id: int, req: ResolveAttemptRequest) -> dict[str, Any]:
-    att = db.resolve_application_attempt(attempt_id, req.action, req.confirmation_text)
+def resolve_pending_review(attempt_id: int, req: ResolveAttemptRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    att = db.resolve_application_attempt(attempt_id, req.action, req.confirmation_text, user_id=uid)
     if not att:
         raise HTTPException(status_code=404, detail="Pending attempt not found.")
     if req.action == "submitted":
@@ -457,37 +602,40 @@ def resolve_pending_review(attempt_id: int, req: ResolveAttemptRequest) -> dict[
             return res
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-    db.update_status(int(att["opportunity_id"]), "skipped")
-    db.log_application_event("attempt_skipped", f"Skipped attempt #{attempt_id}", opp_id=int(att["opportunity_id"]))
+    db.update_status(int(att["opportunity_id"]), "skipped", user_id=uid)
+    db.log_application_event("attempt_skipped", f"Skipped attempt #{attempt_id}", opp_id=int(att["opportunity_id"]), user_id=uid)
     return {"ok": True, "status": "skipped"}
 
 
 @app.get("/api/automation/history")
-def get_application_history() -> dict[str, Any]:
-    return {"items": db.list_application_history()}
+def get_application_history(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"items": db.list_application_history(user_id=int(user["id"]))}
 
 
 @app.get("/api/automation/events")
-def get_automation_events() -> dict[str, Any]:
-    return {"items": db.list_application_events()}
+def get_automation_events(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"items": db.list_application_events(user_id=int(user["id"]))}
 
 
 @app.post("/api/automation/answer")
-def post_answer_question(req: AnswerQuestionRequest) -> dict[str, Any]:
-    opp = db.get_opportunity(req.opportunity_id) if req.opportunity_id else None
-    res = generate_answer(req.question, opp)
+def post_answer_question(req: AnswerQuestionRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    opp = db.get_opportunity(req.opportunity_id, user_id=uid) if req.opportunity_id else None
+    profile = get_active_profile(db, uid)
+    res = generate_answer(req.question, opp, profile=profile)
     if req.opportunity_id and not res["needs_user_input"]:
-        db.save_application_answer(req.opportunity_id, req.question, res["answer"], approved=True)
+        db.save_application_answer(req.opportunity_id, req.question, res["answer"], approved=True, user_id=uid)
     return res
 
 
 @app.get("/api/interviews")
-def get_interviews() -> dict[str, Any]:
-    return {"items": db.list_interviews()}
+def get_interviews(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"items": db.list_interviews(user_id=int(user["id"]))}
 
 
 @app.post("/api/interviews")
-def post_interview(req: InterviewCreateRequest) -> dict[str, Any]:
+def post_interview(req: InterviewCreateRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
     iid = db.create_interview(
         company=req.company,
         role=req.role,
@@ -495,38 +643,40 @@ def post_interview(req: InterviewCreateRequest) -> dict[str, Any]:
         round_name=req.round_name,
         prep_notes=req.prep_notes,
         opp_id=req.opportunity_id,
+        user_id=uid,
     )
-    db.log_application_event("interview_scheduled", f"Scheduled {req.round_name} with {req.company} ({req.role}).", opp_id=req.opportunity_id)
+    db.log_application_event("interview_scheduled", f"Scheduled {req.round_name} with {req.company} ({req.role}).", opp_id=req.opportunity_id, user_id=uid)
     return {"id": iid, "status": "scheduled"}
 
 
 @app.post("/api/interviews/{interview_id}/prep")
-async def post_interview_prep(interview_id: int) -> dict[str, Any]:
-    return await generate_interview_prep(db, interview_id)
+async def post_interview_prep(interview_id: int, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return await generate_interview_prep(db, interview_id, user_id=int(user["id"]))
 
 
 @app.post("/api/automation/parse-form/{opp_id}")
-async def post_parse_form(opp_id: int) -> dict[str, Any]:
-    opp = db.get_opportunity(opp_id)
+async def post_parse_form(opp_id: int, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    uid = int(user["id"])
+    opp = db.get_opportunity(opp_id, user_id=uid)
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
     return await prepare_browser_application(db, opp)
 
 
 @app.get("/api/followups")
-def get_followups() -> dict[str, Any]:
+def get_followups(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return {"items": list_followups(db)}
 
 
 @app.post("/api/followups/{opp_id}")
-def post_schedule_followup(opp_id: int, days_ahead: int = 5) -> dict[str, Any]:
+def post_schedule_followup(opp_id: int, days_ahead: int = 5, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     fid = schedule_followup(db, opp_id, days_ahead=days_ahead)
     return {"id": fid, "status": "scheduled"}
 
 
 @app.get("/api/followups/draft/{opp_id}")
-def get_followup_draft(opp_id: int) -> dict[str, str]:
-    opp = db.get_opportunity(opp_id)
+def get_followup_draft(opp_id: int, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, str]:
+    opp = db.get_opportunity(opp_id, user_id=int(user["id"]))
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
     return draft_followup_message(opp)

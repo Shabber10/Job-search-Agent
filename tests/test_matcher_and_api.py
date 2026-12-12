@@ -68,7 +68,10 @@ def test_generate_tailored_pdf(tmp_path: Path):
 
 
 def test_api_verify_gate(tmp_path: Path):
+    from app.auth import SESSION_COOKIE, create_session_token
+
     client = TestClient(app)
+    client.cookies.set(SESSION_COOKIE, create_session_token(1, "shabberhussain934@gmail.com"))
     opp_id, _ = app_db.upsert_opportunity(
         {
             "source": "TestSource",
@@ -86,12 +89,14 @@ def test_api_verify_gate(tmp_path: Path):
 
 
 def test_chat_endpoint_and_llm_routing():
+    from app.auth import SESSION_COOKIE, create_session_token
     from app.llm_client import llm_client
 
     assert llm_client._provider_order("fast")[0] == "groq"
     assert llm_client._provider_order("pro")[0] == "gemini"
 
     client = TestClient(app)
+    client.cookies.set(SESSION_COOKIE, create_session_token(1, "shabberhussain934@gmail.com"))
     resp = client.post("/api/chat", json={"message": "Show Hyderabad jobs"})
     assert resp.status_code == 200
     data = resp.json()
@@ -168,3 +173,63 @@ def test_followup_and_interview_prep(tmp_path: Path):
     prep = asyncio.run(generate_interview_prep(local_db, iv_id))
     assert prep["ok"] is True
     assert len(prep["prep_notes"]) > 30
+
+
+def test_multi_user_auth_and_isolation(tmp_path: Path, monkeypatch):
+    import app.main as main_mod
+    from app.resume_builder import render_resume_html
+
+    isolated_db = Database(db_path=tmp_path / "multiuser.db")
+    monkeypatch.setattr(main_mod, "db", isolated_db)
+
+    anon = TestClient(app)
+    assert anon.get("/api/opportunities").status_code == 401
+
+    client_a = TestClient(app)
+    reg_a = client_a.post(
+        "/api/auth/register",
+        json={"email": "priya@example.com", "password": "secret123", "full_name": "Priya Sharma"},
+    )
+    assert reg_a.status_code == 200
+    assert reg_a.json()["is_complete"] is False
+
+    custom_profile = {
+        "name": "PRIYA SHARMA",
+        "email": "priya@example.com",
+        "phone": "+91 9000000001",
+        "location": "Bengaluru, India",
+        "github": "https://github.com/priya",
+        "github_short": "github.com/priya",
+        "linkedin": "https://linkedin.com/in/priya",
+        "linkedin_short": "linkedin.com/in/priya",
+        "portfolio": "",
+        "credly": "",
+        "education": [{"institution": "RVCE Bengaluru", "degree": "B.E. CSE (8.9 CGPA)", "year": "2022 – 2026"}],
+        "internship": {"role": "Backend Intern", "company": "FinCloud", "location": "Bengaluru", "duration": "Jan 2026 – Mar 2026", "tools": ["Python", "FastAPI"], "bullets": ["Built FastAPI microservices reducing API latency by 40% across core billing endpoints."]},
+        "skills": {"languages": "Python, SQL", "backend": "FastAPI, REST APIs", "databases": "PostgreSQL"},
+        "projects": [{"id": "p1", "name": "LedgerLite – Billing Engine", "date": "2026", "stack": "Python, FastAPI, PostgreSQL", "url": "https://github.com/priya/ledgerlite", "demo": "", "tags": ["python", "backend"], "bullets": ["Designed a double-entry billing service with idempotent webhook processing in FastAPI."]}],
+        "certifications": "AWS Cloud Practitioner",
+        "achievements": "Winner — FinTech Hack 2025",
+    }
+    put_res = client_a.put("/api/profile", json={"profile": custom_profile, "is_complete": True})
+    assert put_res.status_code == 200
+    assert put_res.json()["is_complete"] is True
+
+    uid_a = reg_a.json()["user"]["id"]
+    isolated_db.upsert_opportunity(
+        {"source": "Portal", "title": "FastAPI Engineer", "company_or_client": "FinPay", "url": "https://finpay.example/1", "match_score": 90},
+        user_id=uid_a,
+    )
+
+    client_b = TestClient(app)
+    reg_b = client_b.post(
+        "/api/auth/register",
+        json={"email": "arjun@example.com", "password": "secret123", "full_name": "Arjun Verma"},
+    )
+    assert reg_b.status_code == 200
+    assert client_b.get("/api/opportunities").json()["count"] == 0
+    assert client_a.get("/api/opportunities").json()["count"] == 1
+
+    html, _ = asyncio.run(render_resume_html({"id": 1, "title": "Backend Engineer", "company_or_client": "FinPay", "raw_description": "Python FastAPI PostgreSQL"}, profile=custom_profile))
+    assert "PRIYA SHARMA" in html
+    assert "SHABBER HUSSAIN" not in html

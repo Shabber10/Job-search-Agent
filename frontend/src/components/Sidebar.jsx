@@ -7,11 +7,13 @@ import {
   CheckCircle2,
   Filter,
   LogIn,
+  LogOut,
   Mail,
   MessageSquare,
   Settings,
   ShieldAlert,
   Sparkles,
+  UserCheck,
   Wrench,
   X,
 } from "lucide-react";
@@ -37,9 +39,28 @@ export function Sidebar({
   onToggleBrowserSource,
   onOpenLogin,
   onSendEmail,
+  profile,
+  onLogout,
   mobileOpen = false,
   onCloseMobile,
 }) {
+  const rawName = (profile?.name || "Candidate").trim();
+  const displayName = rawName
+    .split(/\s+/)
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : ""))
+    .join(" ");
+  const initials =
+    rawName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0].toUpperCase())
+      .join("") || "JP";
+  const gradYr = profile?.preferences?.graduation_year || "2026";
+  const cgpa = profile?.preferences?.cgpa || "";
+  const subtitle = cgpa ? `${gradYr} • ${cgpa}` : profile?.location || "Candidate Profile";
+  const minAnyLpa = profile?.preferences?.min_lpa_any ?? 6;
+
   const navItems = [
     { id: "all", label: "All Matches", count: stats.total, icon: Briefcase },
     { id: "top", label: "Top Matches (70+)", count: stats.top, icon: Sparkles },
@@ -51,6 +72,7 @@ export function Sidebar({
     { id: "interviews", label: "Interviews", count: stats.interviews || 0, icon: Calendar },
     { id: "activity", label: "Agent Activity", count: stats.events || 0, icon: Activity },
     { id: "auto_settings", label: "Auto Apply Settings", count: "", icon: Settings },
+    { id: "profile_setup", label: "Profile Setup", count: "", icon: UserCheck },
   ];
 
   return (
@@ -74,11 +96,11 @@ export function Sidebar({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">
-                SH
+                {initials}
               </div>
               <div className="min-w-0">
-                <div className="truncate text-sm font-bold text-white">Shabber Hussain</div>
-                <div className="text-[11px] text-slate-400">2026 CSE &bull; 7.26 CGPA</div>
+                <div className="truncate text-sm font-bold text-white">{displayName}</div>
+                <div className="truncate text-[11px] text-slate-400">{subtitle}</div>
               </div>
             </div>
             {mobileOpen && (
@@ -93,7 +115,7 @@ export function Sidebar({
             )}
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
-            <span className="rounded bg-slate-900/90 px-2 py-0.5 text-slate-300">₹6+ LPA</span>
+            <span className="rounded bg-slate-900/90 px-2 py-0.5 text-slate-300">₹{minAnyLpa}+ LPA</span>
             <span className="rounded bg-slate-900/90 px-2 py-0.5 text-slate-300">₹200–500+/hr</span>
             <span className="rounded bg-slate-900/90 px-2 py-0.5 text-blue-300">
               {health?.llm_configured ? health.llm_provider : "rule-based"}
@@ -211,6 +233,15 @@ export function Sidebar({
           <Mail className="h-3.5 w-3.5 text-emerald-400" />
           Send Email Digest
         </button>
+        {onLogout && (
+          <button
+            onClick={onLogout}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-rose-900/60 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-900/50 cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5 text-rose-400" />
+            Sign Out
+          </button>
+        )}
       </div>
     </aside>
     </>

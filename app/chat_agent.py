@@ -11,7 +11,7 @@ from app.db import Database
 from app.llm_client import llm_client
 from app.matcher import score_opportunity
 from app.notifier import send_recruiter_application_email
-from app.profile_facts import CANDIDATE_FACTS
+from app.profile_facts import get_active_profile
 from app.resume_builder import generate_tailored_pdf
 
 
@@ -49,16 +49,18 @@ def _extract_jd_fields(raw_text: str) -> dict[str, str]:
     }
 
 
-async def handle_chat_message(db: Database, user_message: str) -> dict[str, Any]:
+async def handle_chat_message(db: Database, user_message: str, user_id: int = 1) -> dict[str, Any]:
     """Route a natural-language user instruction to the appropriate backend tool."""
-    db.add_chat_message("user", user_message)
-    recent_opps = db.list_opportunities(limit=25)
+    profile = get_active_profile(db, user_id)
+    candidate_name = (profile.get("name") or "the user").title()
+    db.add_chat_message("user", user_message, user_id=user_id)
+    recent_opps = db.list_opportunities(limit=25, user_id=user_id)
     opp_summary = "\n".join(
         f"- id={o['id']} | {o['company_or_client']} | {o['title']} | loc={o['location']} | score={o['match_score']} | status={o['status']}"
         for o in recent_opps[:15]
     )
 
-    router_prompt = f"""You are Shabber Hussain's in-portal Job Search AI Agent.
+    router_prompt = f"""You are {candidate_name}'s in-portal Job Search AI Agent.
 Decide which ONE tool to call based on the user's message.
 
 Available tools:
@@ -76,7 +78,7 @@ Available tools:
    args: {{"opp_id": <int>, "status": "applied|skipped"}}
 7. "run_auto_apply": User asks to run the Level 2 auto-apply / eligibility pipeline or queue pending reviews.
    args: {{"limit": 10}}
-8. "answer_question": General question about Shabber's profile, skills, resume rules, or summary of current opportunities.
+8. "answer_question": General question about {candidate_name}'s profile, skills, resume rules, or summary of current opportunities.
    args: {{"reply": "..."}}
 
 Current top opportunities in DB:
@@ -121,7 +123,8 @@ Return ONLY valid JSON:
                 "salary_raw": salary_raw,
                 "raw_description": raw_desc,
                 "post_type": "job",
-            }
+            },
+            profile=profile,
         )
         opp_id, _ = db.upsert_opportunity(
             {
@@ -143,11 +146,12 @@ Return ONLY valid JSON:
                 "deadline": deadline,
                 "raw_description": raw_desc,
                 "status": "prepared",
-            }
+            },
+            user_id=user_id,
         )
-        opp = db.get_opportunity(opp_id)
-        pdf_res = await generate_tailored_pdf(opp)
-        db.save_application_draft(opp_id, pdf_res["pdf_path"], pdf_res["cover_letter"], pdf_res["tailored_summary"])
+        opp = db.get_opportunity(opp_id, user_id=user_id)
+        pdf_res = await generate_tailored_pdf(opp, profile=profile)
+        db.save_application_draft(opp_id, pdf_res["pdf_path"], pdf_res["cover_letter"], pdf_res["tailored_summary"], user_id=user_id)
         action_data.update({
             "opp_id": opp_id,
             "pdf_url": f"/api/resumes/{pdf_res['pdf_filename']}",
@@ -162,12 +166,12 @@ Return ONLY valid JSON:
 
     elif tool == "regenerate_resume":
         opp_id = int(args.get("opp_id") or 0)
-        opp = db.get_opportunity(opp_id) if opp_id else None
+        opp = db.get_opportunity(opp_id, user_id=user_id) if opp_id else None
         if not opp:
             reply = "I couldn't find that opportunity ID. Try asking me to list matching jobs first."
         else:
-            pdf_res = await generate_tailored_pdf(opp)
-            db.save_application_draft(opp_id, pdf_res["pdf_path"], pdf_res["cover_letter"], pdf_res["tailored_summary"])
+            pdf_res = await generate_tailored_pdf(opp, profile=profile)
+            db.save_application_draft(opp_id, pdf_res["pdf_path"], pdf_res["cover_letter"], pdf_res["tailored_summary"], user_id=user_id)
             action_data.update({
                 "opp_id": opp_id,
                 "pdf_url": f"/api/resumes/{pdf_res['pdf_filename']}",
@@ -182,7 +186,7 @@ Return ONLY valid JSON:
         if status == "all":
             status = None
         min_score = int(args.get("min_score") or 0)
-        items = db.list_opportunities(status=status, min_score=min_score, limit=50)
+        items = db.list_opportunities(status=status, min_score=min_score, limit=50, user_id=user_id)
         if q:
             tokens = [t for t in re.split(r"\s+", q) if len(t) > 2 and t not in ("show", "find", "jobs", "with", "for", "the", "all")]
             if tokens:
@@ -205,21 +209,21 @@ Return ONLY valid JSON:
 
     elif tool == "trigger_portal_scan":
         from app.main import run_discovery_pipeline
-        res = await run_discovery_pipeline(include_public=True)
+        res = await run_discovery_pipeline(include_public=True, user_id=user_id)
         action_data["refresh_opportunities"] = True
         reply = f"Portal scan complete: found **{res.get('total_found', 0)}** posts, added **{res.get('new_added', 0)}** new opportunities."
 
     elif tool == "prepare_recruiter_email":
         opp_id = int(args.get("opp_id") or 0)
         to_email = str(args.get("to_email") or "").strip()
-        opp = db.get_opportunity(opp_id) if opp_id else None
+        opp = db.get_opportunity(opp_id, user_id=user_id) if opp_id else None
         if not opp or not to_email:
             reply = "Please specify both the opportunity (company/ID) and the recruiter's email address."
         else:
             if not opp.get("resume_pdf_path"):
-                pdf_res = await generate_tailored_pdf(opp)
-                db.save_application_draft(opp_id, pdf_res["pdf_path"], pdf_res["cover_letter"], pdf_res["tailored_summary"])
-                opp = db.get_opportunity(opp_id)
+                pdf_res = await generate_tailored_pdf(opp, profile=profile)
+                db.save_application_draft(opp_id, pdf_res["pdf_path"], pdf_res["cover_letter"], pdf_res["tailored_summary"], user_id=user_id)
+                opp = db.get_opportunity(opp_id, user_id=user_id)
             action_id = db.create_pending_action(
                 "send_recruiter_email",
                 {
@@ -229,6 +233,7 @@ Return ONLY valid JSON:
                     "title": opp["title"],
                     "pdf_path": opp.get("resume_pdf_path", ""),
                 },
+                user_id=user_id,
             )
             action_data.update({
                 "pending_action_id": action_id,
@@ -243,17 +248,18 @@ Return ONLY valid JSON:
     elif tool == "mark_status":
         opp_id = int(args.get("opp_id") or 0)
         new_status = str(args.get("status") or "").lower()
-        opp = db.get_opportunity(opp_id) if opp_id else None
+        opp = db.get_opportunity(opp_id, user_id=user_id) if opp_id else None
         if not opp:
             reply = "Could not find that opportunity in the database."
         elif new_status == "skipped":
-            db.update_status(opp_id, "skipped")
+            db.update_status(opp_id, "skipped", user_id=user_id)
             action_data["refresh_opportunities"] = True
             reply = f"Skipped **#{opp_id} {opp['company_or_client']} — {opp['title']}**."
         elif new_status == "applied":
             action_id = db.create_pending_action(
                 "mark_applied",
                 {"opp_id": opp_id, "company": opp["company_or_client"], "title": opp["title"]},
+                user_id=user_id,
             )
             action_data.update({
                 "pending_action_id": action_id,
@@ -266,7 +272,7 @@ Return ONLY valid JSON:
 
     elif tool == "run_auto_apply":
         from app.application_orchestrator import run_application_pipeline
-        res = await run_application_pipeline(db, limit=int(args.get("limit") or 10))
+        res = await run_application_pipeline(db, limit=int(args.get("limit") or 10), user_id=user_id)
         action_data["refresh_opportunities"] = True
         reply = (
             f"Automation Run #{res['run_id']} ({res['mode']}) complete:\n"
@@ -281,54 +287,56 @@ Return ONLY valid JSON:
             f"and prepare recruiter emails (with your confirmation). Currently tracking {len(recent_opps)} opportunities."
         ))
 
-    db.add_chat_message("assistant", reply, action_data)
+    db.add_chat_message("assistant", reply, action_data, user_id=user_id)
     return {"reply": reply, "action": action_data}
 
 
-def confirm_pending_action(db: Database, action_id: int, approve: bool) -> dict[str, Any]:
-    pending = db.get_pending_action(action_id)
+def confirm_pending_action(db: Database, action_id: int, approve: bool, user_id: int = 1) -> dict[str, Any]:
+    pending = db.get_pending_action(action_id, user_id=user_id)
     if not pending:
         return {"ok": False, "message": "Action not found."}
     if pending["status"] != "pending":
         return {"ok": False, "message": f"Action already {pending['status']}."}
 
     if not approve:
-        db.resolve_pending_action(action_id, "cancelled")
+        db.resolve_pending_action(action_id, "cancelled", user_id=user_id)
         msg = "Cancelled external action."
-        db.add_chat_message("assistant", msg, {"cancelled_action_id": action_id})
+        db.add_chat_message("assistant", msg, {"cancelled_action_id": action_id}, user_id=user_id)
         return {"ok": True, "status": "cancelled", "message": msg}
 
+    profile = get_active_profile(db, user_id)
+    candidate_name = (profile.get("name") or "Candidate").title()
     payload = pending["payload"]
     atype = pending["action_type"]
     if atype == "send_recruiter_email":
-        opp = db.get_opportunity(int(payload["opp_id"]))
+        opp = db.get_opportunity(int(payload["opp_id"]), user_id=user_id)
         if not opp:
             return {"ok": False, "message": "Opportunity not found."}
         pdf_path = payload.get("pdf_path") or opp.get("resume_pdf_path") or ""
         try:
             res = send_recruiter_application_email(
                 to_email=payload["to_email"],
-                subject=f"Application for {opp['title']} — Shabber Hussain",
+                subject=f"Application for {opp['title']} — {candidate_name}",
                 body_text=opp.get("cover_letter") or "Please find attached my tailored resume.",
                 pdf_path=pdf_path,
             )
-            db.verify_application(int(payload["opp_id"]), notes=f"Emailed {payload['to_email']}")
-            db.mark_applied(int(payload["opp_id"]), notes=f"Emailed {payload['to_email']}")
-            db.resolve_pending_action(action_id, "executed")
+            db.verify_application(int(payload["opp_id"]), notes=f"Emailed {payload['to_email']}", user_id=user_id)
+            db.mark_applied(int(payload["opp_id"]), notes=f"Emailed {payload['to_email']}", user_id=user_id)
+            db.resolve_pending_action(action_id, "executed", user_id=user_id)
             msg = f"Email sent to {res.get('sent_to', payload['to_email'])} with {res.get('attachment', 'PDF')}."
-            db.add_chat_message("assistant", msg, {"executed_action_id": action_id, "refresh_opportunities": True})
+            db.add_chat_message("assistant", msg, {"executed_action_id": action_id, "refresh_opportunities": True}, user_id=user_id)
             return {"ok": True, "status": "executed", "message": msg, "refresh_opportunities": True}
         except Exception as exc:
-            db.resolve_pending_action(action_id, "failed")
+            db.resolve_pending_action(action_id, "failed", user_id=user_id)
             msg = f"Email failed: {exc}"
-            db.add_chat_message("assistant", msg, {"executed_action_id": action_id})
+            db.add_chat_message("assistant", msg, {"executed_action_id": action_id}, user_id=user_id)
             return {"ok": False, "status": "failed", "message": msg}
 
     if atype == "mark_applied":
-        db.mark_applied(int(payload["opp_id"]), notes="Confirmed via portal AI agent")
-        db.resolve_pending_action(action_id, "executed")
+        db.mark_applied(int(payload["opp_id"]), notes="Confirmed via portal AI agent", user_id=user_id)
+        db.resolve_pending_action(action_id, "executed", user_id=user_id)
         msg = f"Marked **{payload['company']} — {payload['title']}** as Applied."
-        db.add_chat_message("assistant", msg, {"executed_action_id": action_id, "refresh_opportunities": True})
+        db.add_chat_message("assistant", msg, {"executed_action_id": action_id, "refresh_opportunities": True}, user_id=user_id)
         return {"ok": True, "status": "executed", "message": msg, "refresh_opportunities": True}
 
     return {"ok": False, "message": "Unknown action type."}

@@ -145,3 +145,61 @@ CANDIDATE_FACTS = {
     ],
     "achievements": "Team Lead — Codegnan Hackathon Winner (KisanDirect); Hacktoberfest 2023 Open-Source Contributor (merged PRs); Google Cloud Innovator & Arcade Participant",
 }
+
+BLANK_PROFILE_TEMPLATE: dict = {
+    "name": "",
+    "email": "",
+    "phone": "",
+    "location": "",
+    "relocation": "Open to relocation",
+    "github": "",
+    "github_short": "",
+    "linkedin": "",
+    "linkedin_short": "",
+    "portfolio": "",
+    "credly": "",
+    "education": [],
+    "internship": {"role": "", "company": "", "location": "", "duration": "", "tools": [], "bullets": []},
+    "skills": {
+        "languages": "",
+        "frontend": "",
+        "backend": "",
+        "databases": "",
+        "ai_automation": "",
+        "tools": "",
+    },
+    "projects": [],
+    "certifications": "",
+    "certifications_tagged": [],
+    "achievements": "",
+    "preferences": {
+        "min_lpa_home": 3.5,
+        "min_lpa_metro": 4.0,
+        "min_lpa_any": 6.0,
+        "home_city": "",
+        "preferred_cities": [],
+        "graduation_year": "2026",
+        "cgpa": "",
+    },
+}
+
+
+def get_active_profile(db=None, user_id: int = 1) -> dict:
+    """Return the active user's verified profile from DB, falling back safely."""
+    import copy
+
+    if db is not None:
+        rec = db.get_profile(user_id)
+        if rec and rec.get("profile"):
+            merged = copy.deepcopy(BLANK_PROFILE_TEMPLATE)
+            merged.update(rec["profile"])
+            return merged
+        if user_id != 1:
+            u = db.get_user_by_id(user_id)
+            blank = copy.deepcopy(BLANK_PROFILE_TEMPLATE)
+            if u:
+                blank["email"] = u.get("email", "")
+                blank["name"] = (u.get("full_name") or "").upper()
+            return blank
+    return copy.deepcopy(CANDIDATE_FACTS)
+

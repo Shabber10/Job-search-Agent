@@ -37,12 +37,13 @@ def _project_sort_key(proj: dict[str, Any]) -> tuple[int, int]:
     return (int(yr_match[-1]) if yr_match else 0, 0)
 
 
-def _select_projects(opp: dict[str, Any], limit: int = 2) -> list[dict[str, Any]]:
+def _select_projects(opp: dict[str, Any], limit: int = 2, profile: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    prof = profile or CANDIDATE_FACTS
     text = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
     scored: list[tuple[int, tuple[int, int], dict[str, Any]]] = []
-    for proj in CANDIDATE_FACTS["projects"]:
-        score = sum(2 for tag in proj["tags"] if tag in text)
-        if any(w in text for w in proj["stack"].lower().split(", ")):
+    for proj in prof.get("projects") or []:
+        score = sum(2 for tag in (proj.get("tags") or []) if tag in text)
+        if any(w in text for w in (proj.get("stack") or "").lower().split(", ") if w):
             score += 1
         scored.append((score, _project_sort_key(proj), proj))
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
@@ -59,21 +60,24 @@ def _prioritize_skills(
     opp: dict[str, Any],
     selected_projects: list[dict[str, Any]] | None = None,
     internship_bullets: list[str] | None = None,
+    profile: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Keep only role-relevant or project/internship-backed verified skills, ordered by JD match with zero duplicates."""
+    prof = profile or CANDIDATE_FACTS
     jd = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
-    proof_parts: list[str] = list(internship_bullets or CANDIDATE_FACTS["internship"]["bullets"])
-    proof_parts.extend(CANDIDATE_FACTS["internship"].get("tools", []))
-    for p in selected_projects or CANDIDATE_FACTS["projects"]:
+    intern = prof.get("internship") or {}
+    proof_parts: list[str] = list(internship_bullets if internship_bullets is not None else (intern.get("bullets") or []))
+    proof_parts.extend(intern.get("tools") or [])
+    for p in (selected_projects if selected_projects is not None else (prof.get("projects") or [])):
         proof_parts.append(p.get("stack", ""))
-        proof_parts.extend(p.get("bullets", []))
+        proof_parts.extend(p.get("bullets") or [])
     proof_text = " ".join(proof_parts).lower()
 
-    base = CANDIDATE_FACTS["skills"]
+    base = prof.get("skills") or {}
     tailored: dict[str, str] = {}
     seen_global: set[str] = set()
     for cat, csv_str in base.items():
-        items = [s.strip() for s in csv_str.split(",") if s.strip() and s.strip().lower() not in seen_global]
+        items = [s.strip() for s in str(csv_str or "").split(",") if s.strip() and s.strip().lower() not in seen_global]
         matched = [s for s in items if any(re.search(rf"\b{re.escape(tok)}\b", jd) for tok in _skill_tokens(s))]
         backed = [
             s for s in items
@@ -87,12 +91,13 @@ def _prioritize_skills(
     return tailored
 
 
-def _select_certifications(opp: dict[str, Any]) -> str:
+def _select_certifications(opp: dict[str, Any], profile: dict[str, Any] | None = None) -> str:
     """Filter certifications to only those relevant to the target role (omit unrelated Java/Security certs unless matched)."""
+    prof = profile or CANDIDATE_FACTS
     jd = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
-    tagged = CANDIDATE_FACTS.get("certifications_tagged", [])
+    tagged = prof.get("certifications_tagged") or []
     if not tagged:
-        return CANDIDATE_FACTS["certifications"]
+        return str(prof.get("certifications") or "")
     chosen: list[str] = []
     for cert in tagged:
         tags = cert.get("tags", [])
@@ -101,7 +106,7 @@ def _select_certifications(opp: dict[str, Any]) -> str:
         if "security" in tags and not re.search(r"\b(security|cyber|infosec|pentest|soc)\b", jd):
             continue
         chosen.append(cert["name"])
-    return ", ".join(chosen) if chosen else CANDIDATE_FACTS["certifications"]
+    return ", ".join(chosen) if chosen else str(prof.get("certifications") or "")
 
 
 def _order_skill_rows(opp: dict[str, Any], skills: dict[str, str]) -> list[tuple[str, str]]:
@@ -133,11 +138,14 @@ def _order_skill_rows(opp: dict[str, Any], skills: dict[str, str]) -> list[tuple
     return [(labels[k], work[k]) for k in order if work.get(k)]
 
 
-def _default_tailoring(opp: dict[str, Any]) -> dict[str, Any]:
+def _default_tailoring(opp: dict[str, Any], profile: dict[str, Any] | None = None) -> dict[str, Any]:
+    prof = profile or CANDIDATE_FACTS
     title = opp.get("title") or "Software Developer"
     company = opp.get("company_or_client") or "your team"
     jd = f"{title} {opp.get('raw_description', '')}".lower()
     is_freelance = opp.get("post_type") in ("freelance", "social_post")
+    custom_intern_bullets = list((prof.get("internship") or {}).get("bullets") or [])
+    is_ropods = "ropods" in str((prof.get("internship") or {}).get("company") or "").lower()
 
     if re.search(r"\b(ai|genai|llm|rag|ml|forward deployed|artificial intelligence|machine learning)\b", jd):
         focus_phrase = "AI-integrated applications, Gemini/LLM APIs, and Python backend services"
@@ -149,7 +157,7 @@ def _default_tailoring(opp: dict[str, Any]) -> dict[str, Any]:
             "Engineered AI-assisted Python and Pytest test generation pipelines using Gemini, Claude, and Antigravity, cutting manual QA test-case, scenario, and validation dataset preparation time by ~90%.",
             "Executed automated validation scripts on Android applications using Appium, personally diagnosing script failures, inspecting device logs, debugging element locators, and verifying expected outputs across test runs.",
             "Maintained reproducible QA regression suites and structured validation runs across mobile and web builds using Git and GitHub pull requests with clean, traceable commit history.",
-        ]
+        ] if is_ropods else custom_intern_bullets
     elif re.search(r"\b(react|frontend)\b", jd) and not re.search(r"\b(full stack|fullstack)\b", jd):
         focus_phrase = "responsive frontend development using React.js, JavaScript, TypeScript, and Tailwind CSS"
         objective = (
@@ -160,7 +168,7 @@ def _default_tailoring(opp: dict[str, Any]) -> dict[str, Any]:
             "Engineered Python and Pytest automated test suites supported by Gemini, Claude, and Antigravity, reducing manual test-case and validation data preparation time by ~90% across web and mobile builds.",
             "Executed automated test runs via Appium on Android builds, debugging API and UI integration issues, inspecting device logs, resolving selector flakiness, and verifying expected application outputs.",
             "Maintained reproducible QA regression suites and structured validation runs across mobile and web builds using Git and GitHub pull requests with clean, traceable commit history.",
-        ]
+        ] if is_ropods else custom_intern_bullets
     elif re.search(r"\b(full stack|fullstack|node)\b", jd):
         focus_phrase = "full-stack web applications using React.js, Node.js/Express, Python/Flask, and SQL databases"
         objective = (
@@ -171,53 +179,65 @@ def _default_tailoring(opp: dict[str, Any]) -> dict[str, Any]:
             "Engineered Python and Pytest automated test suites supported by Gemini, Claude, and Antigravity, reducing manual test-case and validation data preparation time by ~90% across web and mobile builds.",
             "Executed automated test runs via Appium on Android builds, debugging API and UI integration issues, inspecting device logs, resolving selector flakiness, and verifying expected application outputs.",
             "Maintained reproducible QA regression suites and structured validation runs across mobile and web builds using Git and GitHub pull requests with clean, traceable commit history.",
-        ]
+        ] if is_ropods else custom_intern_bullets
     else:
         focus_phrase = "Python backend development, REST APIs, relational databases, and automated testing"
         objective = (
             f"Computer Science graduate with practical knowledge of Python, Flask, REST APIs, and SQL backend development. "
             f"Seeking an entry-level {title} position at {company} to build reliable backend services and contribute to production software."
         )
-        internship_bullets = list(CANDIDATE_FACTS["internship"]["bullets"])
+        internship_bullets = list((profile or CANDIDATE_FACTS).get("internship", {}).get("bullets") or [])
 
+    prof = profile or CANDIDATE_FACTS
+    cand_name = (prof.get("name") or "Candidate").title()
+    gh = prof.get("github", "")
+    pf = prof.get("portfolio", "")
+    em = prof.get("email", "")
+    ph = prof.get("phone", "")
+    proj_names = ", ".join(p.get("name", "").split("–")[0].strip() for p in (prof.get("projects") or [])[:3] if p.get("name"))
+
+    intern = prof.get("internship") or {}
+    intern_clause = (
+        f" and recent {intern.get('role', 'Intern')} at {intern.get('company')}"
+        if intern.get("company")
+        else ""
+    )
     if is_freelance:
         cover_letter = (
             f"Hi {company},\n\n"
             f"I saw your post for \"{title}\" and would love to help deliver this.\n\n"
-            "I'm Shabber Hussain, a 2026 CS Engineering graduate with hands-on experience building and deploying "
-            "Python (Flask/FastAPI), React/Next.js, Node.js, and AI/LLM-integrated web & mobile applications "
-            "(including KisanDirect, StockSense India, and VoiceWeaver v2).\n\n"
-            f"GitHub: {CANDIDATE_FACTS['github']} | Portfolio: {CANDIDATE_FACTS['portfolio']}\n\n"
-            "Best regards,\nShabber Hussain\n"
-            f"{CANDIDATE_FACTS['email']} | {CANDIDATE_FACTS['phone']}"
+            f"I'm {cand_name}{intern_clause}, with hands-on experience building and deploying software applications"
+            + (f" (including {proj_names})" if proj_names else "")
+            + ".\n\n"
+            f"GitHub: {gh} | Portfolio: {pf}\n\n"
+            f"Best regards,\n{cand_name}\n"
+            f"{em} | {ph}"
         )
     else:
         cover_letter = (
             f"Dear Hiring Team at {company},\n\n"
-            f"I am writing to apply for the {title} role. As a 2026 B.Tech Computer Science graduate "
-            "(CGPA 7.26/10, no backlogs) and recent AI Automation Intern at ROPODS (Bengaluru), I bring "
-            f"practical experience in {focus_phrase}.\n\n"
-            "I have built and deployed end-to-end applications including KisanDirect (Codegnan Hackathon Winner), "
-            "StockSense India (Gemini AI analytics), and VoiceWeaver v2 (Node.js/Express + Neural TTS/OCR).\n\n"
-            f"Portfolio: {CANDIDATE_FACTS['portfolio']} | GitHub: {CANDIDATE_FACTS['github']}\n\n"
-            "Sincerely,\nShabber Hussain\n"
-            f"{CANDIDATE_FACTS['email']} | {CANDIDATE_FACTS['phone']}"
+            f"I am writing to apply for the {title} role. With my background{intern_clause}, I bring practical experience in {focus_phrase}.\n\n"
+            + (f"I have built and deployed end-to-end applications including {proj_names}.\n\n" if proj_names else "")
+            + f"Portfolio: {pf} | GitHub: {gh}\n\n"
+            f"Sincerely,\n{cand_name}\n"
+            f"{em} | {ph}"
         )
 
     return {
         "objective": objective,
-        "skills": _prioritize_skills(opp),
+        "skills": _prioritize_skills(opp, profile=prof),
         "internship_bullets": internship_bullets,
         "project_bullets": {},
         "cover_letter": cover_letter,
     }
 
 
-async def render_resume_html(opp: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+async def render_resume_html(opp: dict[str, Any], profile: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
     """Generate a genuinely job-tailored resume HTML and cover letter from verified facts."""
-    tailoring = _default_tailoring(opp)
-    selected_projects = _select_projects(opp, limit=3)
-    tailoring["skills"] = _prioritize_skills(opp, selected_projects, tailoring["internship_bullets"])
+    prof = profile or CANDIDATE_FACTS
+    tailoring = _default_tailoring(opp, profile=prof)
+    selected_projects = _select_projects(opp, limit=3, profile=prof)
+    tailoring["skills"] = _prioritize_skills(opp, selected_projects, tailoring["internship_bullets"], profile=prof)
 
     if llm_client.is_configured():
         proj_context = "\n".join(
@@ -279,15 +299,15 @@ Return JSON with exact keys:
             if opp.get("post_type") in ("freelance", "social_post") or "ROPODS" in cl_text or "AI-assisted test automation" in cl_text:
                 tailoring["cover_letter"] = cl_text
             if isinstance(llm_res.get("skills"), dict):
-                # Enforce strict whitelist: only allow verified skills from CANDIDATE_FACTS
+                # Enforce strict whitelist: only allow verified skills from profile
                 allowed = {
                     s.strip().lower(): s.strip()
-                    for v in CANDIDATE_FACTS["skills"].values()
-                    for s in v.split(",")
+                    for v in (prof.get("skills") or {}).values()
+                    for s in str(v or "").split(",")
                     if s.strip()
                 }
                 # Filter to only JD-relevant or project/internship-backed skills (zero unused buzzwords)
-                backed_map = _prioritize_skills(opp, selected_projects, tailoring["internship_bullets"])
+                backed_map = _prioritize_skills(opp, selected_projects, tailoring["internship_bullets"], profile=prof)
                 for k, backed_csv in backed_map.items():
                     backed_set = {x.strip().lower() for x in backed_csv.split(",") if x.strip()}
                     if llm_res["skills"].get(k):
@@ -301,7 +321,7 @@ Return JSON with exact keys:
                         tailoring["skills"][k] = backed_csv
                 # Ensure zero cross-category duplicates after LLM reordering
                 seen_skills: set[str] = set()
-                for k in CANDIDATE_FACTS["skills"]:
+                for k in (prof.get("skills") or {}):
                     deduped = []
                     for item in [x.strip() for x in tailoring["skills"].get(k, "").split(",") if x.strip()]:
                         if item.lower() not in seen_skills:
@@ -385,39 +405,40 @@ Return JSON with exact keys:
     for proj in selected_projects:
         proj["bullets"] = proj["bullets"][:4]
 
-    internship_ctx = dict(CANDIDATE_FACTS["internship"])
+    internship_ctx = dict(prof.get("internship") or {})
     internship_ctx["bullets"] = tailoring["internship_bullets"]
 
     env = Environment(loader=FileSystemLoader(str(settings.templates_dir)))
     template = env.get_template("resume_ats.html")
     html = template.render(
-        name=CANDIDATE_FACTS["name"],
-        email=CANDIDATE_FACTS["email"],
-        phone=CANDIDATE_FACTS["phone"],
-        location=CANDIDATE_FACTS["location"],
-        github=CANDIDATE_FACTS["github"],
-        github_short=CANDIDATE_FACTS["github_short"],
-        linkedin=CANDIDATE_FACTS["linkedin"],
-        linkedin_short=CANDIDATE_FACTS["linkedin_short"],
-        portfolio=CANDIDATE_FACTS["portfolio"],
-        credly=CANDIDATE_FACTS["credly"],
+        name=prof.get("name", ""),
+        email=prof.get("email", ""),
+        phone=prof.get("phone", ""),
+        location=prof.get("location", ""),
+        github=prof.get("github", ""),
+        github_short=prof.get("github_short", ""),
+        linkedin=prof.get("linkedin", ""),
+        linkedin_short=prof.get("linkedin_short", ""),
+        portfolio=prof.get("portfolio", ""),
+        credly=prof.get("credly", ""),
         objective=tailoring["objective"],
-        education=CANDIDATE_FACTS["education"],
+        education=prof.get("education") or [],
         skills=tailoring["skills"],
         skill_rows=_order_skill_rows(opp, tailoring["skills"]),
         internship=internship_ctx,
         projects=selected_projects,
-        certifications=_select_certifications(opp),
-        achievements=CANDIDATE_FACTS["achievements"],
+        certifications=_select_certifications(opp, profile=prof),
+        achievements=prof.get("achievements", ""),
     )
     return html, tailoring
 
 
-async def generate_tailored_pdf(opp: dict[str, Any]) -> dict[str, str]:
+async def generate_tailored_pdf(opp: dict[str, Any], profile: dict[str, Any] | None = None) -> dict[str, str]:
     """Render tailored ATS resume to PDF using Playwright Chromium."""
     from playwright.async_api import async_playwright
 
-    html, tailoring = await render_resume_html(opp)
+    prof = profile or CANDIDATE_FACTS
+    html, tailoring = await render_resume_html(opp, profile=prof)
     company_slug = _slug(opp.get("company_or_client") or "Company", 24)
     role_slug = _slug(opp.get("title") or "Role", 36)
     pdf_filename = f"{company_slug}_{role_slug}_{opp['id']}.pdf"
@@ -430,9 +451,9 @@ async def generate_tailored_pdf(opp: dict[str, Any]) -> dict[str, str]:
         await page.set_content(html, wait_until="load")
         await page.emulate_media(media="print")
         # Measure rendered line boxes via Range.getClientRects() and enforce full-line fill + 6-7 lines/entry
-        fallback_groups = [list(CANDIDATE_FACTS["internship"]["bullets"])]
-        for p_item in _select_projects(opp, limit=3):
-            fallback_groups.append(list(p_item["bullets"]))
+        fallback_groups = [list((prof.get("internship") or {}).get("bullets") or [])]
+        for p_item in _select_projects(opp, limit=3, profile=prof):
+            fallback_groups.append(list(p_item.get("bullets") or []))
         await page.evaluate("""(groups) => {
             const measure = (el) => {
                 const r = document.createRange();

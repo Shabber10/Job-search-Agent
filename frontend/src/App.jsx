@@ -3,10 +3,17 @@ import { Loader2, Menu, RefreshCw, Search } from "lucide-react";
 import { AgentChatDrawer } from "./components/AgentChatDrawer";
 import { AutomationCenter } from "./components/AutomationCenter";
 import { JobDetailPane } from "./components/JobDetailPane";
+import LoginPage from "./components/LoginPage";
+import ProfileSetupWizard from "./components/ProfileSetupWizard";
 import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
 
 export default function App() {
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authUser, setAuthUser] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [profileComplete, setProfileComplete] = useState(true);
+
   const [opportunities, setOpportunities] = useState([]);
   const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -77,8 +84,33 @@ export default function App() {
   };
 
   useEffect(() => {
-    loadData();
+    (async () => {
+      try {
+        const res = await fetch("/api/auth/me");
+        if (res.ok) {
+          const data = await res.json();
+          setAuthUser(data.user);
+          setProfile(data.profile);
+          setProfileComplete(Boolean(data.is_complete));
+          await loadData();
+        } else {
+          setAuthUser(null);
+        }
+      } catch {
+        setAuthUser(null);
+      } finally {
+        setAuthChecking(false);
+      }
+    })();
   }, []);
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setAuthUser(null);
+    setProfile(null);
+    setOpportunities([]);
+    setSelectedId(null);
+  };
 
   const stats = useMemo(() => {
     const active = opportunities.filter(
@@ -364,6 +396,44 @@ export default function App() {
     );
   };
 
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin text-blue-600" /> Loading portal...
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <LoginPage
+        onAuthenticated={(data) => {
+          setAuthUser(data.user);
+          setProfile(data.profile);
+          setProfileComplete(Boolean(data.is_complete));
+          setActiveTab(data.is_complete ? "all" : "profile_setup");
+          loadData();
+        }}
+      />
+    );
+  }
+
+  if (!profileComplete || activeTab === "profile_setup") {
+    return (
+      <ProfileSetupWizard
+        initialProfile={profile}
+        onSaved={(facts) => {
+          setProfile(facts);
+          setProfileComplete(true);
+          setActiveTab("all");
+          loadData();
+          showToast("Profile saved successfully!");
+        }}
+        onCancel={profileComplete ? () => setActiveTab("all") : null}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-screen w-full flex-col bg-slate-100 text-slate-900 lg:h-screen lg:flex-row lg:overflow-hidden">
       {/* Left Navigation & Filters Sidebar */}
@@ -381,6 +451,8 @@ export default function App() {
           onToggleBrowserSource={toggleBrowserSource}
           onOpenLogin={handleOpenLogin}
           onSendEmail={handleSendEmail}
+          profile={profile}
+          onLogout={handleLogout}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />
