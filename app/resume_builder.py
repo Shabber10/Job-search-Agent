@@ -18,16 +18,37 @@ def _slug(text: str, max_len: int = 32) -> str:
     return cleaned[:max_len] or "Role"
 
 
+_MONTH_MAP = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+    "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+
+
+def _project_sort_key(proj: dict[str, Any]) -> tuple[int, int]:
+    """Return (year, month) of the latest date in proj['date'] so latest projects sort first."""
+    date_str = (proj.get("date") or "").lower()
+    matches = re.findall(r"([a-z]+)\s+(20\d{2})", date_str)
+    if matches:
+        mon_str, yr_str = matches[-1]
+        return (int(yr_str), _MONTH_MAP.get(mon_str, 0))
+    yr_match = re.findall(r"(20\d{2})", date_str)
+    return (int(yr_match[-1]) if yr_match else 0, 0)
+
+
 def _select_projects(opp: dict[str, Any], limit: int = 2) -> list[dict[str, Any]]:
     text = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
-    scored: list[tuple[int, dict[str, Any]]] = []
+    scored: list[tuple[int, tuple[int, int], dict[str, Any]]] = []
     for proj in CANDIDATE_FACTS["projects"]:
         score = sum(2 for tag in proj["tags"] if tag in text)
         if any(w in text for w in proj["stack"].lower().split(", ")):
             score += 1
-        scored.append((score, proj))
-    scored.sort(key=lambda x: x[0], reverse=True)
-    return [copy.deepcopy(p) for _, p in scored[:limit]]
+        scored.append((score, _project_sort_key(proj), proj))
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    chosen = [copy.deepcopy(p) for _, _, p in scored[:limit]]
+    chosen.sort(key=_project_sort_key, reverse=True)
+    return chosen
 
 
 def _skill_tokens(skill: str) -> list[str]:
