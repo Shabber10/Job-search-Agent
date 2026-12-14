@@ -353,6 +353,9 @@ export default function App() {
       showToast(aData.detail || "Could not launch guided apply", "error");
       return;
     }
+    if (aData.status === "open_in_browser" && (aData.url || activeOpp.url)) {
+      window.open(aData.url || activeOpp.url, "_blank", "noopener,noreferrer");
+    }
     showToast(aData.message);
   };
 

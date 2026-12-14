@@ -556,9 +556,19 @@ async def apply_guided(opp_id: int, background_tasks: BackgroundTasks, user: dic
             detail="Resume & application must be verified by you before proceeding to apply.",
         )
 
+    import os
+    is_headless_cloud = bool(os.environ.get("RENDER")) or (os.name != "nt" and not os.environ.get("DISPLAY"))
+    if is_headless_cloud:
+        return {
+            "status": "open_in_browser",
+            "url": opp["url"],
+            "message": "Verified! Opening the job application page in a new tab — upload your tailored PDF and submit.",
+        }
+
     background_tasks.add_task(launch_guided_apply, opp)
     return {
         "status": "browser_launched",
+        "url": opp["url"],
         "message": "Playwright browser opened with pre-filled details. Review, solve any CAPTCHA, and submit.",
     }
 
