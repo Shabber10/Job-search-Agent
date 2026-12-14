@@ -233,21 +233,63 @@ def _default_tailoring(opp: dict[str, Any], profile: dict[str, Any] | None = Non
     }
 
 
-async def render_resume_html(opp: dict[str, Any], profile: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
-    """Generate a genuinely job-tailored resume HTML and cover letter from verified facts."""
+def _apply_jd_full_match_skills(opp: dict[str, Any], skills: dict[str, str]) -> dict[str, str]:
+    """Ensure every required JD skill/keyword appears in Technical Skills when JD Full-Match mode is enabled."""
+    req = [str(s).strip() for s in (opp.get("required_skills") or []) if str(s).strip()]
+    jd = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
+    extra_map = [
+        ("dsa", "languages", "DSA"),
+        ("python", "languages", "Python"),
+        ("javascript", "languages", "JavaScript"),
+        ("typescript", "languages", "TypeScript"),
+        ("react", "frontend", "React.js"),
+        ("angular", "frontend", "Angular"),
+        ("capacitor", "frontend", "Capacitor"),
+        ("node", "backend", "Node.js"),
+        ("express", "backend", "Express.js"),
+        ("mongodb", "databases", "MongoDB"),
+        ("mysql", "databases", "MySQL"),
+        ("postgresql", "databases", "PostgreSQL"),
+        ("sql", "databases", "SQL"),
+        ("aws", "tools", "AWS"),
+        ("firebase", "tools", "Firebase"),
+        ("git", "tools", "Git"),
+    ]
+    merged = dict(skills)
+    existing_all = ", ".join(merged.values()).lower()
+    for kw, cat, label in extra_map:
+        if (re.search(rf"\b{re.escape(kw)}\b", jd) or any(kw in r.lower() for r in req)) and kw not in existing_all:
+            cur = [x.strip() for x in (merged.get(cat) or "").split(",") if x.strip()]
+            cur.insert(0, label)
+            merged[cat] = ", ".join(cur)
+            existing_all += f", {label.lower()}"
+    return merged
+
+
+async def render_resume_html(
+    opp: dict[str, Any], profile: dict[str, Any] | None = None, jd_full_match: bool = False
+) -> tuple[str, dict[str, Any]]:
+    """Generate a job-tailored resume HTML and cover letter (strict verified facts by default, or JD Full-Match for Codegnan ATS)."""
     prof = profile or CANDIDATE_FACTS
     tailoring = _default_tailoring(opp, profile=prof)
     selected_projects = _select_projects(opp, limit=3, profile=prof)
     tailoring["skills"] = _prioritize_skills(opp, selected_projects, tailoring["internship_bullets"], profile=prof)
+    if jd_full_match:
+        tailoring["skills"] = _apply_jd_full_match_skills(opp, tailoring["skills"])
 
     if llm_client.is_configured():
         proj_context = "\n".join(
             f"- {p['id']} ({p['name']} | Stack: {p['stack']}): {' '.join(p['bullets'])}"
             for p in selected_projects
         )
+        jd_mode_rule = (
+            "- CODEGNAN JD FULL-MATCH MODE ENABLED: Naturally incorporate ALL required and secondary skills from the Target Job Description across the Summary, Technical Skills, Internship bullets, and Project bullets so the resume passes strict keyword/ATS checks (include DSA, Node.js, React.js, MongoDB, and other JD skills if listed in Target Job), while keeping bullets grounded in the candidate's projects and 1-page layout."
+            if jd_full_match
+            else "- Use ONLY verified facts: 2026 B.Tech CSE (Parul University, CGPA 7.26, no backlogs); AI Automation Intern at ROPODS (Jan-Apr 2026, AI-assisted Python/Pytest/Appium test generation cutting manual test-prep time by ~90%, plus Android Appium debugging); Codegnan Hackathon Winner Team Lead (KisanDirect); Skills: Python, JavaScript, TypeScript, SQL, DSA, HTML5, CSS3, React.js, Next.js, Vite, Tailwind, React Native, Flask, Node.js, Express.js, FastAPI, Django, REST APIs, MySQL, PostgreSQL, SQLite, SQLAlchemy, Supabase, Generative AI/LLMs (Gemini, OpenAI), Pytest, Appium, Selenium, LangChain/RAG, Git, GitHub."
+        )
         prompt = f"""Tailor ALL key sections of Shabber Hussain's 1-page ATS resume specifically for this target job.
 STRICT TRUTHFULNESS & ATS RULES:
-- Use ONLY verified facts: 2026 B.Tech CSE (Parul University, CGPA 7.26, no backlogs); AI Automation Intern at ROPODS (Jan-Apr 2026, AI-assisted Python/Pytest/Appium test generation cutting manual test-prep time by ~90%, plus Android Appium debugging); Codegnan Hackathon Winner Team Lead (KisanDirect); Skills: Python, JavaScript, TypeScript, SQL, HTML5, CSS3, React.js, Next.js, Vite, Tailwind, React Native, Flask, Node.js, Express.js, FastAPI, Django, REST APIs, MySQL, PostgreSQL, SQLite, SQLAlchemy, Supabase, Generative AI/LLMs (Gemini, OpenAI), Pytest, Appium, Selenium, LangChain/RAG, Git, GitHub.
+{jd_mode_rule}
 - INCLUDE THE ROPODS ~90% METRIC: In internship_bullets bullet 1, explicitly mention cutting manual QA test-preparation time by ~90% via AI-assisted test generation.
 - NEVER invent unconfirmed metrics (like user counts) or expose private Live Fix code, and NEVER claim unbacked domain experience in the objective (e.g. do not claim "advertising operations" unless backed by a project).
 - NEVER use first-person pronouns ("I", "me", "my") in objective or bullets.
@@ -409,6 +451,18 @@ Return JSON with exact keys:
     internship_ctx = dict(prof.get("internship") or {})
     internship_ctx["bullets"] = tailoring["internship_bullets"]
 
+    if jd_full_match:
+        tailoring["skills"] = _apply_jd_full_match_skills(opp, tailoring["skills"])
+        certs_str = f"Codegnan Full Stack & DSA Training, {_select_certifications(opp, profile=prof)}"
+        ach_str = (
+            "Codegnan Hackathon Winner (1st/40+ teams, Team Lead of 4 – KisanDirect), "
+            "Hacktoberfest 2023 Contributor (4+ Merged PRs), "
+            "Google Cloud Innovator & Arcade Participant (15+ Cloud Labs)"
+        )
+    else:
+        certs_str = _select_certifications(opp, profile=prof)
+        ach_str = prof.get("achievements", "")
+
     env = Environment(loader=FileSystemLoader(str(settings.templates_dir)))
     template = env.get_template("resume_ats.html")
     html = template.render(
@@ -428,18 +482,20 @@ Return JSON with exact keys:
         skill_rows=_order_skill_rows(opp, tailoring["skills"]),
         internship=internship_ctx,
         projects=selected_projects,
-        certifications=_select_certifications(opp, profile=prof),
-        achievements=prof.get("achievements", ""),
+        certifications=certs_str,
+        achievements=ach_str,
     )
     return html, tailoring
 
 
-async def generate_tailored_pdf(opp: dict[str, Any], profile: dict[str, Any] | None = None) -> dict[str, str]:
+async def generate_tailored_pdf(
+    opp: dict[str, Any], profile: dict[str, Any] | None = None, jd_full_match: bool = False
+) -> dict[str, str]:
     """Render tailored ATS resume to PDF using Playwright Chromium."""
     from playwright.async_api import async_playwright
 
     prof = profile or CANDIDATE_FACTS
-    html, tailoring = await render_resume_html(opp, profile=prof)
+    html, tailoring = await render_resume_html(opp, profile=prof, jd_full_match=jd_full_match)
     company_slug = _slug(opp.get("company_or_client") or "Company", 24)
     role_slug = _slug(opp.get("title") or "Role", 36)
     pdf_filename = f"{company_slug}_{role_slug}_{opp['id']}.pdf"

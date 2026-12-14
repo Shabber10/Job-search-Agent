@@ -43,7 +43,7 @@ Return JSON:
 {{"prep_bullets": ["5-7 specific technical & project-defense questions + key talking points"]}}"""
 
     res = await llm_client.complete_json(prompt, tier="fast")
-    bullets = (res or {}).get("prep_bullets") or [
+    bullets = (res.get("prep_bullets") if isinstance(res, dict) else (res if isinstance(res, list) else None)) or [
         f"Review {iv['role']} core fundamentals, SQL joins & indexing, and REST API status codes.",
         *[f"Be ready to walk through architecture and trade-offs of {p.get('name', 'your project')}." for p in (profile.get("projects") or [])[:2]],
         f"Prepare 2 smart questions to ask {iv['company']} about team engineering workflow and onboarding.",

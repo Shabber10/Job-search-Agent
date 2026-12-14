@@ -464,15 +464,24 @@ async def enrich_opportunity(opp_id: int, user: dict[str, Any] = Depends(get_cur
     return {"opportunity_id": opp_id, "structured_details": details}
 
 
+class PrepareRequest(BaseModel):
+    jd_full_match: bool = False
+
+
 @app.post("/api/prepare/{opp_id}")
-async def prepare_application(opp_id: int, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+async def prepare_application(
+    opp_id: int,
+    req: PrepareRequest | None = None,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
     uid = int(user["id"])
     opp = db.get_opportunity(opp_id, user_id=uid)
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
 
     profile = get_active_profile(db, uid)
-    result = await generate_tailored_pdf(opp, profile=profile)
+    jd_full_match = bool(req.jd_full_match) if req else False
+    result = await generate_tailored_pdf(opp, profile=profile, jd_full_match=jd_full_match)
     db.save_application_draft(
         opp_id=opp_id,
         resume_pdf_path=result["pdf_path"],

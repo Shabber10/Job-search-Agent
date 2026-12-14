@@ -297,10 +297,14 @@ export default function App() {
     }
   };
 
-  const handlePrepare = async (opp) => {
+  const handlePrepare = async (opp, jdFullMatch = false) => {
     setPreparing(true);
     try {
-      const res = await fetch(`/api/prepare/${opp.id}`, { method: "POST" });
+      const res = await fetch(`/api/prepare/${opp.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jd_full_match: Boolean(jdFullMatch) }),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to generate resume");
       setPdfUrl(`${data.pdf_url}?t=${Date.now()}`);
