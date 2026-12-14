@@ -43,13 +43,41 @@ CANDIDATE_FACTS = {
     },
     "skills": {
         "languages": "Python, JavaScript, TypeScript, SQL, DSA, HTML5, CSS3",
-        "frontend": "React.js, Next.js, Vite, Tailwind CSS, React Native (Expo)",
+        "frontend": "React.js, Next.js, Vite, Tailwind CSS, Capacitor 8, React Native (Expo)",
         "backend": "Flask, Node.js, Express.js, FastAPI, Django, REST APIs",
         "databases": "MySQL, PostgreSQL, SQLite, SQLAlchemy, Supabase",
-        "ai_automation": "Generative AI / LLMs (Gemini API, OpenAI API), Pytest, Appium, Selenium, LangChain / RAG",
+        "ai_automation": "Generative AI / LLMs (Gemini API, OpenAI API), Playwright, Pytest, Appium, Selenium, LangChain / RAG",
         "tools": "Git, GitHub, VS Code, Render, Netlify, Postman",
     },
     "projects": [
+        {
+            "id": "careerpilot",
+            "name": "CareerPilot AI – Autonomous Job Search & ATS Agent",
+            "date": "Dec 2026",
+            "stack": "Python, FastAPI, React, Tailwind CSS, Supabase PostgreSQL, Playwright, Gemini, OpenAI, Groq",
+            "url": "https://github.com/Shabber10/Job-search-Agent",
+            "demo": "https://shabber-job-portal.onrender.com",
+            "tags": ["python", "fastapi", "react", "fullstack", "ai", "genai", "llm", "playwright", "postgresql"],
+            "bullets": [
+                "Architected a multi-user job discovery and application portal scraping company boards concurrently with FastAPI, React, Tailwind CSS, and Supabase PostgreSQL authentication.",
+                "Built an ATS 1-page PDF resume tailoring pipeline using Playwright Chromium, multi-provider LLM routing (Gemini, Groq, OpenAI), and strict verified-fact enforcement.",
+                "Integrated an interactive AI Job Agent chat drawer, recruiter outreach workflows, interview prep generation, and JD Full-Match ATS mode deployed on Render.",
+            ],
+        },
+        {
+            "id": "resumebuilder",
+            "name": "ResumeBuilder AI – Standalone ATS Resume Agent",
+            "date": "Dec 2026",
+            "stack": "Python, FastAPI, React, Tailwind CSS, Playwright, Supabase, GitHub API, LeetCode GraphQL",
+            "url": "https://github.com/Shabber10/resume-builder-agent",
+            "demo": "https://resume-builder-agent-07x8.onrender.com",
+            "tags": ["python", "fastapi", "react", "fullstack", "ai", "genai", "playwright", "ats"],
+            "bullets": [
+                "Developed an automated resume builder extracting candidate projects and skills from GitHub, portfolio sites, and LeetCode GraphQL into categorized ATS sections.",
+                "Implemented both JD-tailored keyword ranking and General (No-JD) resume modes with strict 1-page Playwright PDF rendering and mandatory education validation.",
+                "Deployed the full-stack React and FastAPI application with Docker on Render and backed user sessions with Supabase PostgreSQL.",
+            ],
+        },
         {
             "id": "kisandirect",
             "name": "KisanDirect – Farmer-to-Consumer Marketplace",
