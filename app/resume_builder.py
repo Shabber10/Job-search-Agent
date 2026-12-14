@@ -53,7 +53,9 @@ def _select_projects(opp: dict[str, Any], limit: int = 2, profile: dict[str, Any
 
 
 def _skill_tokens(skill: str) -> list[str]:
-    return [t for t in re.split(r"[\s/().]+", skill.lower()) if len(t) > 1]
+    stop = {"api", "apis", "js", "css", "ui", "ux", "framework", "tools"}
+    tokens = [t for t in re.split(r"[\s/().]+", skill.lower()) if len(t) > 1 and t not in stop]
+    return tokens or [skill.lower().strip()]
 
 
 def _prioritize_skills(
@@ -67,7 +69,6 @@ def _prioritize_skills(
     jd = f"{opp.get('title', '')} {opp.get('raw_description', '')}".lower()
     intern = prof.get("internship") or {}
     proof_parts: list[str] = list(internship_bullets if internship_bullets is not None else (intern.get("bullets") or []))
-    proof_parts.extend(intern.get("tools") or [])
     for p in (selected_projects if selected_projects is not None else (prof.get("projects") or [])):
         proof_parts.append(p.get("stack", ""))
         proof_parts.extend(p.get("bullets") or [])
