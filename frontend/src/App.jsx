@@ -484,7 +484,7 @@ export default function App() {
             />
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className={`${mobileShowDetail ? "hidden lg:flex" : "flex"} w-full items-center justify-between gap-3 sm:w-auto sm:justify-end`}>
             <span className="text-xs text-slate-500 tabular-nums">
               Showing <strong className="text-slate-900">{filtered.length}</strong> opportunities
             </span>
@@ -521,7 +521,7 @@ export default function App() {
           {/* Center Column: Independent Scrollable Job List (hidden on mobile when inspecting a job) */}
           <section
             aria-label="Opportunity list"
-            className={`thin-scroll ${mobileShowDetail ? "hidden lg:flex" : "flex"} w-full shrink-0 flex-col gap-2 lg:h-full lg:w-[330px] lg:overflow-y-auto lg:pr-1`}
+            className={`thin-scroll ${mobileShowDetail ? "hidden lg:flex" : "flex"} w-full shrink-0 flex-col gap-2 pb-20 lg:h-full lg:w-[330px] lg:overflow-y-auto lg:pb-0 lg:pr-1`}
           >
             {loading ? (
               <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white py-20 text-xs text-slate-500">

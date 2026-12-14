@@ -95,16 +95,17 @@ export function AgentChatDrawer({ onRefresh, onSelectOpp, showToast }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="fixed bottom-5 right-5 z-40 flex items-center gap-2 rounded-full bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-blue-700"
+        aria-label="Open AI Job Agent"
+        className="fixed bottom-4 right-4 z-40 flex h-12 w-12 items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-lg transition hover:bg-blue-700 sm:bottom-5 sm:right-5 sm:h-auto sm:w-auto sm:px-4 sm:py-3"
       >
-        <MessageSquare className="h-4 w-4" />
-        AI Job Agent
+        <MessageSquare className="h-5 w-5 sm:h-4 sm:w-4" />
+        <span className="hidden sm:inline">AI Job Agent</span>
       </button>
     );
   }
 
   return (
-    <div className="fixed bottom-5 right-5 z-40 flex h-[560px] w-[410px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+    <div className="fixed inset-x-3 bottom-3 top-16 z-40 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[560px] sm:w-[410px] sm:max-w-[94vw]">
       <div className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-4 py-3 text-white">
         <div className="flex items-center gap-2">
           <Bot className="h-5 w-5 text-blue-400" />
