@@ -73,11 +73,14 @@ async def fetch_greenhouse_india(limit_per_company: int = 15) -> list[RawOpportu
 
 async def fetch_lever_india(limit_per_company: int = 15) -> list[RawOpportunity]:
     results: list[RawOpportunity] = []
-    async with httpx.AsyncClient(timeout=18.0, headers=HEADERS) as client:
-        for company, slug in LEVER_BOARDS:
+    async with httpx.AsyncClient(timeout=8.0, headers=HEADERS) as client:
+        resps = await asyncio.gather(
+            *[client.get(f"https://api.lever.co/v0/postings/{slug}?mode=json") for _, slug in LEVER_BOARDS],
+            return_exceptions=True,
+        )
+        for (company, _slug), resp in zip(LEVER_BOARDS, resps):
             try:
-                resp = await client.get(f"https://api.lever.co/v0/postings/{slug}?mode=json")
-                if resp.status_code != 200:
+                if isinstance(resp, Exception) or resp.status_code != 200:
                     continue
                 jobs = resp.json()
                 count = 0

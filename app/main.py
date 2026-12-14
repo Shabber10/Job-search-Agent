@@ -99,6 +99,7 @@ class ResetPasswordRequest(BaseModel):
 class ScrapeRequest(BaseModel):
     include_public: bool = True
     browser_sources: list[str] = []
+    use_llm_scoring: bool = False
 
 
 class VerifyRequest(BaseModel):
@@ -163,7 +164,10 @@ class AnswerQuestionRequest(BaseModel):
 
 
 async def run_discovery_pipeline(
-    include_public: bool = True, browser_sources: list[str] | None = None, user_id: int = 1
+    include_public: bool = True,
+    browser_sources: list[str] | None = None,
+    user_id: int = 1,
+    use_llm_scoring: bool = False,
 ) -> dict[str, Any]:
     sources_used: list[str] = []
     if include_public:
@@ -210,7 +214,7 @@ async def run_discovery_pipeline(
                 "deadline": item.deadline,
                 "raw_description": item.raw_description,
             }
-            if idx < 20:
+            if use_llm_scoring and idx < 10:
                 async with sem:
                     scored = await score_opportunity(opp_dict, profile=profile)
             else:
@@ -440,6 +444,7 @@ async def trigger_scrape(req: ScrapeRequest, user: dict[str, Any] = Depends(get_
         include_public=req.include_public,
         browser_sources=req.browser_sources,
         user_id=int(user["id"]),
+        use_llm_scoring=req.use_llm_scoring,
     )
 
 
