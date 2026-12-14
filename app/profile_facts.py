@@ -42,7 +42,7 @@ CANDIDATE_FACTS = {
         ],
     },
     "skills": {
-        "languages": "Python, JavaScript, TypeScript, SQL, HTML5, CSS3",
+        "languages": "Python, JavaScript, TypeScript, SQL, DSA, HTML5, CSS3",
         "frontend": "React.js, Next.js, Vite, Tailwind CSS, React Native (Expo)",
         "backend": "Flask, Node.js, Express.js, FastAPI, Django, REST APIs",
         "databases": "MySQL, PostgreSQL, SQLite, SQLAlchemy, Supabase",
@@ -81,13 +81,13 @@ CANDIDATE_FACTS = {
         {
             "id": "voiceweaver",
             "name": "VoiceWeaver v2 – Multilingual TTS & OCR Web App",
-            "date": "May 2026 – July 2026",
+            "date": "May 2026 – Jul 2026",
             "stack": "Node.js, Express.js, JavaScript, Tesseract.js, Edge Neural TTS, SSML, Web Audio API",
             "url": "https://github.com/Shabber10/voiceweaver-v2",
             "demo": "https://voiceweaver-v2.onrender.com",
             "tags": ["node", "express", "javascript", "ai", "tts", "ocr", "fullstack"],
             "bullets": [
-                "Crafted a multilingual voice-processing web application combining Microsoft Edge Neural TTS, SSML pitch control, dynamic speed tuning, and real-time voice speaker switching across multiple distinct regional voice accents.",
+                "Crafted a multilingual voice-processing web application combining Microsoft Edge Neural TTS, SSML pitch control, variable speed tuning, and real-time voice speaker switching across multiple distinct regional voice accents.",
                 "Paired Tesseract.js OCR with interactive zoom and pan inspection, Web Audio API filtering, and cached audio generation on a Node.js and Express backend for fast, reliable repeated multi-language speech audio playback.",
                 "Published the full-stack voice and OCR application on Render with responsive playback controls, audio download options, and clean UI styling for multi-language speech synthesis across modern desktop and mobile browsers.",
             ],
@@ -95,7 +95,7 @@ CANDIDATE_FACTS = {
         {
             "id": "careweave",
             "name": "CareWeave – Full-Stack Hospital Management System",
-            "date": "April 2026",
+            "date": "Apr 2026",
             "stack": "React, TypeScript, Node.js, Express.js, PostgreSQL",
             "url": "https://github.com/Shabber10/hospital-management-system",
             "demo": "",
