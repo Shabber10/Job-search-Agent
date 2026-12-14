@@ -67,7 +67,7 @@ CANDIDATE_FACTS = {
         {
             "id": "stocksence",
             "name": "StockSense India – AI-Powered Stock Analytics Dashboard",
-            "date": "July 2026",
+            "date": "Jul 2026",
             "stack": "Python, JavaScript, Gemini API, Market-Data APIs",
             "url": "https://github.com/Shabber10/StockSence_India",
             "demo": "https://stocksence-india.onrender.com",
