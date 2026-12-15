@@ -794,6 +794,63 @@ def get_followup_draft(opp_id: int, user: dict[str, Any] = Depends(get_current_u
     return draft_followup_message(opp)
 
 
+class HRContactRequest(BaseModel):
+    name: str
+    role: str = ""
+    company: str
+    company_founded: int = 2005
+    region: str = "Hyderabad"
+    city: str = ""
+    linkedin_url: str = ""
+    email: str = ""
+    connection_note: str = ""
+
+
+class HRStatusRequest(BaseModel):
+    status: str
+
+
+@app.get("/api/hrs")
+def list_hrs(
+    region: str | None = None,
+    search: str | None = None,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    uid = int(user["id"])
+    if db.count_hr_contacts(user_id=uid) == 0:
+        from app.hr_directory import get_seed_hr_contacts
+
+        for item in get_seed_hr_contacts():
+            db.create_hr_contact(item, user_id=uid)
+    items = db.list_hr_contacts(user_id=uid, region=region, search=search)
+    return {"items": items, "count": len(items)}
+
+
+@app.post("/api/hrs")
+def add_hr(req: HRContactRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    from app.hr_directory import _build_note, _li_search
+
+    uid = int(user["id"])
+    data = req.model_dump()
+    if not data.get("linkedin_url"):
+        data["linkedin_url"] = _li_search(f"{req.name} {req.company}")
+    if not data.get("connection_note"):
+        data["connection_note"] = _build_note(req.name, req.company, "Software & AI")
+    hr_id = db.create_hr_contact(data, user_id=uid)
+    return {"id": hr_id, "status": "created"}
+
+
+@app.patch("/api/hrs/{hr_id}")
+def patch_hr_status(hr_id: int, req: HRStatusRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    allowed = {"not_contacted", "request_sent", "connected", "replied"}
+    if req.status not in allowed:
+        raise HTTPException(status_code=400, detail=f"Invalid status. Allowed: {sorted(allowed)}")
+    ok = db.update_hr_status(hr_id, req.status, user_id=int(user["id"]))
+    if not ok:
+        raise HTTPException(status_code=404, detail="HR contact not found")
+    return {"id": hr_id, "status": req.status}
+
+
 frontend_dist = settings.base_dir / "frontend" / "dist"
 if frontend_dist.exists():
     app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")

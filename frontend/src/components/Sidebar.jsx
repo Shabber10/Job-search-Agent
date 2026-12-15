@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   Sparkles,
   UserCheck,
+  Users,
   Wrench,
   X,
 } from "lucide-react";
@@ -71,6 +72,7 @@ export function Sidebar({
     { id: "freelance", label: "Freelance Gigs", count: stats.freelance, icon: Wrench },
     { id: "pending_review", label: "Pending Review", count: stats.pending || 0, icon: ShieldAlert },
     { id: "interviews", label: "Interviews", count: stats.interviews || 0, icon: Calendar },
+    { id: "hrs", label: "HRs & Recruiters", count: stats.hrs || 0, icon: Users },
     { id: "activity", label: "Agent Activity", count: stats.events || 0, icon: Activity },
     { id: "auto_settings", label: "Auto Apply Settings", count: "", icon: Settings },
     { id: "profile_setup", label: "Profile Setup", count: "", icon: UserCheck },

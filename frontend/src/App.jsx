@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Loader2, Menu, RefreshCw, Search } from "lucide-react";
 import { AgentChatDrawer } from "./components/AgentChatDrawer";
 import { AutomationCenter } from "./components/AutomationCenter";
+import { HRDirectoryView } from "./components/HRDirectoryView";
 import { JobDetailPane } from "./components/JobDetailPane";
 import LoginPage from "./components/LoginPage";
 import ProfileSetupWizard from "./components/ProfileSetupWizard";
@@ -40,6 +41,7 @@ export default function App() {
   const [pendingItems, setPendingItems] = useState([]);
   const [events, setEvents] = useState([]);
   const [interviews, setInterviews] = useState([]);
+  const [hrContacts, setHrContacts] = useState([]);
   const [autoSettings, setAutoSettings] = useState(null);
   const [runningAuto, setRunningAuto] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -52,13 +54,14 @@ export default function App() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [oppsRes, healthRes, pendRes, evRes, ivRes, setRes] = await Promise.all([
+      const [oppsRes, healthRes, pendRes, evRes, ivRes, setRes, hrRes] = await Promise.all([
         fetch("/api/opportunities?min_score=0"),
         fetch("/api/health"),
         fetch("/api/automation/pending"),
         fetch("/api/automation/events"),
         fetch("/api/interviews"),
         fetch("/api/automation/settings"),
+        fetch("/api/hrs"),
       ]);
       const oppsData = await oppsRes.json();
       const healthData = await healthRes.json();
@@ -66,12 +69,14 @@ export default function App() {
       const evData = evRes.ok ? await evRes.json() : { items: [] };
       const ivData = ivRes.ok ? await ivRes.json() : { items: [] };
       const setData = setRes.ok ? await setRes.json() : null;
+      const hrData = hrRes.ok ? await hrRes.json() : { items: [] };
       const items = oppsData.items || [];
       setOpportunities(items);
       setHealth(healthData);
       setPendingItems(pendData.items || []);
       setEvents(evData.items || []);
       setInterviews(ivData.items || []);
+      setHrContacts(hrData.items || []);
       setAutoSettings(setData);
       if (!selectedId && items.length > 0) {
         const firstIndia = items.find((o) => !o.eligibility_status?.includes("Outside India")) || items[0];
@@ -130,9 +135,10 @@ export default function App() {
       freelance: active.filter((o) => o.post_type === "freelance").length,
       pending: pendingItems.length,
       interviews: interviews.length,
+      hrs: hrContacts.length,
       events: events.length,
     };
-  }, [opportunities, minScore, indiaOnly, pendingItems, interviews, events]);
+  }, [opportunities, minScore, indiaOnly, pendingItems, interviews, hrContacts, events]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -507,7 +513,44 @@ export default function App() {
         </header>
 
         {/* Workspace Content */}
-        {["pending_review", "interviews", "activity", "auto_settings"].includes(activeTab) ? (
+        {activeTab === "hrs" ? (
+          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">
+            <HRDirectoryView
+              hrContacts={hrContacts}
+              showToast={showToast}
+              onUpdateStatus={async (hrId, status) => {
+                const res = await fetch(`/api/hrs/${hrId}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ status }),
+                });
+                if (res.ok) {
+                  setHrContacts((prev) =>
+                    prev.map((item) => (item.id === hrId ? { ...item, status } : item))
+                  );
+                  showToast("HR status updated", "success");
+                }
+              }}
+              onAddContact={async (payload) => {
+                const res = await fetch("/api/hrs", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(payload),
+                });
+                if (res.ok) {
+                  const hrRes = await fetch("/api/hrs");
+                  if (hrRes.ok) {
+                    const hrData = await hrRes.json();
+                    setHrContacts(hrData.items || []);
+                  }
+                  showToast("HR contact added", "success");
+                } else {
+                  showToast("Failed to add HR contact", "error");
+                }
+              }}
+            />
+          </div>
+        ) : ["pending_review", "interviews", "activity", "auto_settings"].includes(activeTab) ? (
           <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">
             <AutomationCenter
               mode={activeTab}

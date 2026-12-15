@@ -256,6 +256,21 @@ class Database:
                     used INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS hr_contacts (
+                    id {pk_def},
+                    user_id INTEGER NOT NULL DEFAULT 1,
+                    name TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT '',
+                    company TEXT NOT NULL,
+                    company_founded INTEGER NOT NULL DEFAULT 2000,
+                    region TEXT NOT NULL DEFAULT 'Hyderabad',
+                    city TEXT NOT NULL DEFAULT '',
+                    linkedin_url TEXT NOT NULL DEFAULT '',
+                    email TEXT NOT NULL DEFAULT '',
+                    connection_note TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'not_contacted',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             user_tables = (
@@ -902,3 +917,61 @@ class Database:
                 (user_id, opp_id, company, role, scheduled_at, round_name, prep_notes, _utc_now()),
             )
             return int(cur.lastrowid)
+
+    def list_hr_contacts(self, user_id: int = 1, region: str | None = None, search: str | None = None) -> list[dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        params: list[Any] = [user_id]
+        if region and region.lower() != "all":
+            clauses.append("LOWER(region) = LOWER(?)")
+            params.append(region)
+        if search:
+            q = f"%{search.strip().lower()}%"
+            clauses.append("(LOWER(name) LIKE ? OR LOWER(company) LIKE ? OR LOWER(role) LIKE ? OR LOWER(city) LIKE ?)")
+            params.extend([q, q, q, q])
+        sql = f"SELECT * FROM hr_contacts WHERE {' AND '.join(clauses)} ORDER BY region ASC, company ASC, id ASC"
+        with self.connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_hr_contacts(self, user_id: int = 1) -> int:
+        with self.connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM hr_contacts WHERE user_id = ?", (user_id,)).fetchone()
+        return int(row["cnt"]) if row else 0
+
+    def create_hr_contact(self, data: dict[str, Any], user_id: int = 1) -> int:
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM hr_contacts WHERE user_id = ? AND LOWER(name) = LOWER(?) AND LOWER(company) = LOWER(?)",
+                (user_id, data.get("name", ""), data.get("company", "")),
+            ).fetchone()
+            if existing:
+                return int(existing["id"])
+            cur = conn.execute(
+                """
+                INSERT INTO hr_contacts (user_id, name, role, company, company_founded, region, city, linkedin_url, email, connection_note, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    data.get("name", ""),
+                    data.get("role", ""),
+                    data.get("company", ""),
+                    int(data.get("company_founded") or 2000),
+                    data.get("region", "Hyderabad"),
+                    data.get("city", ""),
+                    data.get("linkedin_url", ""),
+                    data.get("email", ""),
+                    data.get("connection_note", ""),
+                    data.get("status", "not_contacted"),
+                    _utc_now(),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def update_hr_status(self, hr_id: int, status: str, user_id: int = 1) -> bool:
+        with self.connect() as conn:
+            row = conn.execute("SELECT id FROM hr_contacts WHERE id = ? AND user_id = ?", (hr_id, user_id)).fetchone()
+            if not row:
+                return False
+            conn.execute("UPDATE hr_contacts SET status = ? WHERE id = ? AND user_id = ?", (status, hr_id, user_id))
+            return True
