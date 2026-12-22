@@ -5,11 +5,9 @@
 Multi-user job discovery, eligibility scoring, tailored 1-page ATS resume PDF generation, and autonomous application portal built with FastAPI, React, Playwright, and Supabase Postgres.
 
 <!-- DEMO_START -->
-## 🎬 Demo
+## 📸 Project Preview
 
-![Demo](assets/demo.gif)
-
-> [Watch HD Video (MP4)](assets/demo.mp4)
+![Project Preview](assets/preview.png)
 <!-- DEMO_END -->
 
 ## Features
